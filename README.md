@@ -21,7 +21,7 @@ On Windows, you can download it from:
 Many linux distributions do not include `gcc` and the basic development tools in their default installation. On Ubuntu, you need to install the following packages:
 
 ```
-sudo apt-get install build-essential libx11-dev mesa-common-dev libgl1-mesa-dev libglu1-mesa-dev libxrandr-dev libxi-dev libxmu-dev libblas-dev libxinerama-dev libxcursor-dev git cmake gdb libeigen3-dev
+sudo apt-get install build-essential libx11-dev mesa-common-dev libgl1-mesa-dev libglu1-mesa-dev libxrandr-dev libxi-dev libxmu-dev libblas-dev libxinerama-dev libxcursor-dev git cmake gdb ca-certificates libeigen3-dev
 ```
 
 If you are using linux with a virtual machine on Windows, it is *recommended* to use **Visual Studio** instead.

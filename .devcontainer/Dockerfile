@@ -17,5 +17,6 @@ RUN apt-get install -f --fix-broken -y --no-install-recommends libxcursor-dev
 RUN apt-get install -f --fix-broken -y --no-install-recommends cmake
 RUN apt-get install -f --fix-broken -y --no-install-recommends git
 RUN apt-get install -f --fix-broken -y --no-install-recommends gdb
+RUN apt-get install -f --fix-broken -y --no-install-recommends ca-certificates
 RUN apt-get install -f --fix-broken -y --no-install-recommends libeigen3-dev
 RUN apt-get clean

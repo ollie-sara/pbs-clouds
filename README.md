@@ -2,63 +2,45 @@
 
 ## Installation
 
-### Git and CMAKE
-Before we begin, you must have Git running, a distributed revision control system which you need to handin your assignments as well as keeping track of your code changes. We refer you to the online [Pro Git book](https://git-scm.com/book/en/v2) for more information. There you will also find [instructions](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git]) on how to to install it. On Windows, we suggest using [git for windows](https://git-for-windows.github.io/).
+The provided instructions are for building on Linux. If you are using MacOS or Windows, we recommend running Ubuntu in [VirtualBox](https://ubuntu.com/tutorials/how-to-run-ubuntu-desktop-on-a-virtual-machine-using-virtualbox#1-overview) (or another virtual machine you're already using).
 
-CMake is the system this framework uses for cross-platform builds. If you are using Linux or macOS, I recommend installing it with a package manager instead of the CMake download page. E.g. on Debian/Ubuntu:
-```
-sudo apt-get install cmake
-```
-or with MacPorts on macOS:
-```
-sudo port install cmake.
-```
-On Windows, you can download it from:
-[https://cmake.org/download/](https://cmake.org/download/)
+### Dependencies
 
-### Note for linux users
-
-Many linux distributions do not include `gcc` and the basic development tools in their default installation. On Ubuntu, you need to install the following packages:
+On Ubuntu, install the following packages:
 
 ```
 sudo apt-get install build-essential libx11-dev mesa-common-dev libgl1-mesa-dev libglu1-mesa-dev libxrandr-dev libxi-dev libxmu-dev libblas-dev libxinerama-dev libxcursor-dev git cmake gdb ca-certificates libeigen3-dev
 ```
 
-If you are using linux with a virtual machine on Windows, it is *recommended* to use **Visual Studio** instead.
+On other Linux distributions, you may also need `gcc` and other basic development tools if they are not included in the default installation. 
 
-### Note for Windows users
+### The Exercise Repository
 
-`libigl` supports the **Microsoft Visual Studio 2015** compiler and later, in *64bit* mode. You can download *Visual Studio Community* for free from [here](https://visualstudio.microsoft.com/vs/).
+This repository will be updated each week with the new assignment, along with the solution to the previous week's assignment. We recommend creating a private [fork](https://docs.gitlab.com/ee/gitlab-basics/fork-project.html) of this repository such that you can store your code using Git. For this you need to have an active [gitlab@ETH](https://gitlab.ethz.ch/) account.
 
-
-### Cloning the Exercise Repository
-Before you are able to clone your private exercise repository, you need to have an active [gitlab@ETH](https://gitlab.ethz.ch/) account. Then you can [fork](https://docs.gitlab.com/ee/gitlab-basics/fork-project.html) this project to create your own private online repository.
-
-In the next step you need to clone it to your local hard drive:
+Once you have forked the repository, clone the code to your machine.
 ```
-git clone https://gitlab.ethz.ch/'Your_Git_Username'/pbs25.git
+git clone https://gitlab.ethz.ch/'{your_username}'/pbs25.git
 ```
-'Your_Git_Username' needs to be replaced accordingly. This can take a moment.
 
-Next, cd into the newly created folder, and run the following commands inside the relevant subfolder to setup the build folder:
+Next, set up the build folder:
 ```
-cd pbs25; mkdir build
+cd pbs25
+mkdir build
 cd build
 cmake ..
 ```
-On Windows, use the CMAKE gui with the buttons Configure and Generate.
-
-Compile and run the executable, e.g. Ubuntu:
+Compile and run the executable using the command line:
 ```
 make -j8 && ./1_mass_spring/1_mass_spring
 ```
-Or use your favorite IDE. In case of Visual Studio, you need to open ```build/PBS.sln``` file.
+Or use your favorite IDE.
 
 ### Update Your Forked Repository
 
 To update your forked repository, check this page: [how-do-i-update-a-github-forked-repository](https://stackoverflow.com/questions/7244321/how-do-i-update-a-github-forked-repository)
 
-Basically, you are required to add our repository as a remote to your own one:
+Add our repository as a remote to your own:
 ```
 git remote add upstream https://gitlab.ethz.ch/lnumerow/pbs25.git
 ```
@@ -71,4 +53,4 @@ Lastly, move to your `master` branch and merge updates into yours:
 git checkout master
 git merge upstream/master
 ```
-Note that you need to run the first command *only once* for adding, and the following steps (cmake as well!) should be done again for new updates.
+Remember to run `cmake` again after updating!

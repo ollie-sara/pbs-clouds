@@ -14,6 +14,7 @@
 
 #include <igl/igl_inline.h>
 #include <Eigen/Core>
+#include <cstdint>
 
 namespace igl
 {
@@ -89,7 +90,7 @@ public:
   Eigen::Matrix<unsigned, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> points_F_vbo;
 
   // Marks dirty buffers that need to be uploaded to OpenGL
-  uint32_t dirty;
+  std::uint32_t dirty;
 
   // Initialize shaders and buffers
   IGL_INLINE void init();

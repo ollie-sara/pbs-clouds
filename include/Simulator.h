@@ -26,8 +26,8 @@ public:
 		m_please_die(false),
 		m_running(false),
 		m_started(false),
-		m_recording(false),
-		m_single_iteration(false) {}
+		m_single_iteration(false),
+		m_recording(false) {}
 
 	virtual ~Simulator() {
 		killSimulatorThread();
@@ -186,7 +186,7 @@ protected:
 				std::this_thread::sleep_for(milliseconds(10));
 			}
 			else {
-				if (m_maxSteps >= 0 && m_maxSteps <= p_simulation->getStep()) {
+				if (m_maxSteps >= 0 && uint(m_maxSteps) <= p_simulation->getStep()) {
 					pause();
 					continue;
 				}

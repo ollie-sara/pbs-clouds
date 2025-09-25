@@ -3,7 +3,7 @@
 
 class ReferencePlane {
 public:
-	ReferencePlane() : size(10), color(Eigen::RowVector3d(0.25, 0.25, 0.25)) {
+	ReferencePlane() : color(Eigen::RowVector3d(0.25, 0.25, 0.25)), size(10) {
 		//// for set_edges
 		//int num_edges = 2 * (2 * size)*(2 * size) + (2 * size) * 2;
 		//int num_points = (2 * size + 1)*(2 * size + 1);

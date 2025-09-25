@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 3.5)
 project(libigl_tutorials)
 
 ### conditionally compile certain modules depending on libraries found on the system		

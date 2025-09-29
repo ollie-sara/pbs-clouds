@@ -15,7 +15,7 @@ find_path(JSON_INCLUDE_DIR json.hpp
 )
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(JSON
+find_package_handle_standard_args(Json
     "\nJSON not found --- You can download it here: https://raw.githubusercontent.com/nlohmann/json"
     JSON_INCLUDE_DIR)
 mark_as_advanced(JSON_INCLUDE_DIR)

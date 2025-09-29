@@ -25,19 +25,19 @@ option(LIBIGL_WITH_TRIANGLE          "Use Triangle"       OFF)
 option(LIBIGL_WITH_VIEWER            "Use OpenGL viewer"  ON)
 option(LIBIGL_WITH_XML               "Use XML"            OFF)
 
-if (NOT LIBIGL_FOUND)
-    find_package(LIBIGL REQUIRED QUIET)
-endif()
-
 # Add default project files
 file(GLOB LIBFILES ${PROJECT_SOURCE_DIR}/../include/*.*)
 source_group("Library Files" FILES ${LIBFILES})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../include)
 
 # Add your project files
-file(GLOB SRCFILES *.cpp)
-file(GLOB HFILES *.h)
+file(GLOB SRCFILES_TEMPLATE *.cpp template/*.cpp)
+file(GLOB HFILES_TEMPLATE *.h template/*.h)
+file(GLOB SRCFILES_SOLUTION *.cpp solution/*.cpp)
+file(GLOB HFILES_SOLUTION *.h solution/*.h)
 
 add_definitions(-DIGL_VIEWER_VIEWER_QUIET)
-add_executable(${PROJECT_NAME} ${SRCFILES} ${HFILES} ${LIBFILES} )
-target_link_libraries(${PROJECT_NAME} igl::core igl::opengl_glfw igl::opengl_glfw_imgui)
+add_executable(1_mass_spring ${SRCFILES_TEMPLATE} ${HFILES_TEMPLATE} ${LIBFILES} )
+target_link_libraries(1_mass_spring igl::core glfw glad imgui polyscope)
+# add_executable(1_mass_spring_solution ${SRCFILES_SOLUTION} ${HFILES_SOLUTION} ${LIBFILES} )
+# target_link_libraries(1_mass_spring_solution igl::core glfw glad imgui polyscope)

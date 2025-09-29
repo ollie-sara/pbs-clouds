@@ -22,6 +22,10 @@ Once you have forked the repository, clone the code to your machine.
 ```
 git clone https://gitlab.ethz.ch/'{your_username}'/pbs25.git
 ```
+Clone submodules (polyscope and dependencies) using:
+```
+git submodule update --init --recursive
+```
 
 Next, set up the build folder:
 ```

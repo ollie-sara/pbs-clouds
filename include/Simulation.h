@@ -1,14 +1,15 @@
 #ifndef SIMULATION_H
 #define SIMULATION_H
 
-#include <igl/opengl/glfw/Viewer.h>
+#include "PBSSubApp.h"
 #include "RigidObject.h"
 
 /*
  * Base class for different kinds of simulation. Provides methods for
  * controlling the simulation and rendering it in a Gui.
  */
-class Simulation {
+class Simulation
+{
 public:
 	Simulation() {}
 
@@ -23,7 +24,8 @@ public:
 	/*
 	 * Reset class variables to reset the simulation.
 	 */
-	void reset() {
+	void reset()
+	{
 		m_time = 0.0;
 		m_step = 0;
 		resetMembers();
@@ -53,7 +55,7 @@ public:
 	 * computation here or the UI will lag/become unresponsive (the whole reason
 	 * the simulation itself is in its own thread.)
 	 */
-	virtual void renderRenderGeometry(igl::opengl::glfw::Viewer &viewer) = 0;
+	virtual void renderRenderGeometry(PBSViewerData &viewer_data) = 0;
 
 	void setTimestep(double t) { m_dt = t; }
 
@@ -71,10 +73,10 @@ protected:
 	virtual void resetMembers() = 0;
 
 	std::vector<RigidObject>
-		m_objects;             // vector of all objects in the simulation
-	double m_dt = 0.0;         // length of timestep
-	double m_time = 0.0;       // current time
-	unsigned long m_step = 0;  // number of performed steps in simulation
+		m_objects;			  // vector of all objects in the simulation
+	double m_dt = 0.0;		  // length of timestep
+	double m_time = 0.0;	  // current time
+	unsigned long m_step = 0; // number of performed steps in simulation
 };
 
 #endif

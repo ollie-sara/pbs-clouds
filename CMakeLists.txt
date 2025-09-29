@@ -1,5 +1,5 @@
 
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 3.5)
 project(PBS)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
@@ -23,9 +23,7 @@ option(LIBIGL_WITH_TRIANGLE          "Use Triangle"       OFF)
 option(LIBIGL_WITH_VIEWER            "Use OpenGL viewer"  ON)
 option(LIBIGL_WITH_XML               "Use XML"            OFF)
 
-if (NOT LIBIGL_FOUND)
-    find_package(LIBIGL REQUIRED QUIET)
-endif()
+include(libigl)
 
 find_package(OpenMP)
 if (OPENMP_FOUND)
@@ -34,10 +32,6 @@ if (OPENMP_FOUND)
     set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${OpenMP_EXE_LINKER_FLAGS}")
 endif()
 
-add_subdirectory(ext)
+add_subdirectory(ThirdParty)
 add_subdirectory(1_mass_spring)
-# add_subdirectory(1_mass_spring_solution)
-# add_subdirectory(2_fem)
-# add_subdirectory(2_fem_solution)
-# add_subdirectory(3_fluid)
-# add_subdirectory(3_fluid_solution)
+add_subdirectory(2_fem)

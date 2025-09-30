@@ -213,8 +213,23 @@ public:
         {
             data_elements.mesh_f.row(i) = elements[i].vertices.transpose();
         }
-        data_elements.mesh_c = MatrixXF::Constant(n_triangles, 3, 0.7);
+        data_elements.mesh_c = MatrixXF::Zero(n_triangles, 3);
         data_elements.mesh_flat_material = true;
+        VectorXF triangle_energies = VectorXF::Zero(n_triangles);
+        for (int i = 0; i < n_triangles; ++i)
+        {
+            addTriangleEnergy(x_prev, i, triangle_energies(i));
+        }
+        double max_energy = triangle_energies.maxCoeff();
+        if (max_energy < 1e-8)
+            max_energy = 1e-8;
+        for (int i = 0; i < n_triangles; ++i)
+        {
+            double t = triangle_energies(i) / max_energy;
+            data_elements.mesh_c(i, 0) = t;
+            data_elements.mesh_c(i, 1) = 0.0;
+            data_elements.mesh_c(i, 2) = 1.0 - t;
+        }
 
         data_elements.lines_v = MatrixXF::Zero(3 * n_triangles, 3);
         data_elements.lines_e = MatrixXI::Zero(3 * n_triangles, 2);

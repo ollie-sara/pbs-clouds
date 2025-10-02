@@ -182,7 +182,7 @@ public:
             viewer_data_axes.lines_c.row(2) = Vector3F(0, 0, 1);
             viewer_data_axes.edge_width = 0.1;
 
-            viewer_data_axes.alpha = 0.8;
+            viewer_data_axes.alpha = 1.0;
         }
 
         /// Viewer data for reference plane.
@@ -209,9 +209,9 @@ public:
                 viewer_data_plane.lines_e.row(i * 2 + 0) << i * 4 + 0, i * 4 + 1;
                 viewer_data_plane.lines_e.row(i * 2 + 1) << i * 4 + 2, i * 4 + 3;
             }
-            viewer_data_plane.lines_c = MatrixXF::Zero((plane_resolution + 1) * 2, 3);
+            viewer_data_plane.lines_c = MatrixXF::Constant((plane_resolution + 1) * 2, 3, 0.5);
             viewer_data_plane.edge_width = 0.02;
-            viewer_data_plane.alpha = 0.5;
+            viewer_data_plane.alpha = 1.0;
         }
 
         /// Copy camera state.

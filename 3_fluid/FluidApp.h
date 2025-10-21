@@ -51,6 +51,9 @@ public:
     /// Camera state
     PBSCamera app_camera;
 
+    /// Implementation correctness checking
+    std::string m_check_info;
+
     void mainLoop() override
     {
         if (m_simulating || m_single_step)
@@ -87,6 +90,20 @@ public:
 
         // Initialize density
         p_density.applySource(0.45, 0.55, 0.1, 0.15);
+    }
+
+    void makeAnalysisWindow() override
+    {
+        if (ImGui::Button("Check Assignment"))
+        {
+            m_check_info = m_check();
+        }
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(10, 10, 10, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+        ImGui::BeginChild("ScrollingRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::TextWrapped("%s", m_check_info.c_str());
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
     }
 
     void makeConfigWindow() override
@@ -385,4 +402,8 @@ public:
     void advectVelocitySL(const Array2d &u, const Array2d &v);
     void MacCormackUpdate(const Array2d &d, const Array2d &d_forward, const Array2d &u, const Array2d &u_forward, const Array2d &v, const Array2d &v_forward);
     void MacCormackClamp(const Array2d &d, const Array2d &d_forward, const Array2d &u, const Array2d &u_forward, const Array2d &v, const Array2d &v_forward);
+
+public:
+    // Test.cpp
+    std::string m_check();
 };

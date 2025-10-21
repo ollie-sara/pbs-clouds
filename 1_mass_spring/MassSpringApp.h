@@ -39,6 +39,9 @@ public:
     bool show_axes = true;
     bool show_reference_plane = true;
 
+    /// Implementation correctness checking
+    std::string m_check_info;
+
     void mainLoop() override
     {
         if (m_simulating || m_single_step)
@@ -94,6 +97,20 @@ public:
             ImGui::Checkbox("Show Axes", &show_axes);
             ImGui::Checkbox("Show Reference Plane", &show_reference_plane);
         }
+    }
+
+    void makeAnalysisWindow() override
+    {
+        if (ImGui::Button("Check Assignment"))
+        {
+            m_check_info = m_check();
+        }
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(10, 10, 10, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+        ImGui::BeginChild("ScrollingRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::TextWrapped("%s", m_check_info.c_str());
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
     }
 
     MassSpringApp()
@@ -324,4 +341,10 @@ public:
     }
 
     bool step();
+
+    void createTests();
+
+    void createRandomTests(int num_tests_per_method);
+
+    std::string m_check();
 };

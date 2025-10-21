@@ -35,6 +35,7 @@ file(GLOB SRCFILES_TEMPLATE *.cpp template/*.cpp)
 file(GLOB HFILES_TEMPLATE *.h template/*.h)
 file(GLOB SRCFILES_SOLUTION *.cpp solution/*.cpp)
 file(GLOB HFILES_SOLUTION *.h solution/*.h)
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/TestCases.dat" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_definitions(-DIGL_VIEWER_VIEWER_QUIET)
 add_executable(2_fem ${SRCFILES_TEMPLATE} ${HFILES_TEMPLATE} ${LIBFILES} )

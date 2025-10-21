@@ -59,6 +59,9 @@ public:
     double bulkModulus = 1024.;
     double pin_k = 1e5;
 
+    /// Implementation correctness checking
+    std::string m_check_info;
+
     void mainLoop() override
     {
         if (m_simulating)
@@ -137,6 +140,20 @@ public:
         pin_pos_1 = Vector2F(0.5, 0.0);
         pin_angle_1 = 0.0;
         setPins();
+    }
+
+    void makeAnalysisWindow() override
+    {
+        if (ImGui::Button("Check Assignment"))
+        {
+            m_check_info = m_check();
+        }
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(10, 10, 10, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+        ImGui::BeginChild("ScrollingRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::TextWrapped("%s", m_check_info.c_str());
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
     }
 
     void setPins()
@@ -429,4 +446,8 @@ public:
     void addGravityEnergy(const VectorXF &x, double &E);
     void addGravityGradient(const VectorXF &x, VectorXF &gradient);
     void addGravityHessian(const VectorXF &x, TripletListF &hessian_triplets);
+
+public:
+    std::string m_check();
+
 };

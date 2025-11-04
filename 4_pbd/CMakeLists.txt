@@ -40,5 +40,5 @@ file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/TestCases.dat" DESTINATION "${CMAKE_CURRE
 add_definitions(-DIGL_VIEWER_VIEWER_QUIET)
 add_executable(4_pbd ${SRCFILES_TEMPLATE} ${HFILES_TEMPLATE} ${LIBFILES} )
 target_link_libraries(4_pbd igl::core glfw glad imgui polyscope)
-# add_executable(4_pbd_solution ${SRCFILES_SOLUTION} ${HFILES_SOLUTION} ${LIBFILES} )
-# target_link_libraries(4_pbd_solution igl::core glfw glad imgui polyscope)
+add_executable(4_pbd_solution ${SRCFILES_SOLUTION} ${HFILES_SOLUTION} ${LIBFILES} )
+target_link_libraries(4_pbd_solution igl::core glfw glad imgui polyscope)

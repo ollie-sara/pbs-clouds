@@ -4,6 +4,33 @@
 #include <iomanip> 
 #include <random>
 #include <fstream>
+#include <filesystem>
+#include <optional>
+
+
+namespace fs = std::filesystem;
+
+
+std::optional<fs::path> find_file_in_subpaths() {
+
+    const std::vector<fs::path> search_candidates = {
+        "TestCases.dat",
+        "4_pbd/TestCases.dat",
+        "build/4_pbd/TestCases.dat",
+        "pbs25_admin/build/4_pbd/TestCases.dat",
+        "pbs25/build/4_pbd/TestCases.dat",
+    };
+    
+    for (const auto& relative_path : search_candidates) {
+        fs::path full_path = relative_path;
+
+        if (fs::exists(full_path)) {
+            return full_path;
+        }
+    
+    }    
+    return std::nullopt;
+}
 
 
 class TestCase {
@@ -214,6 +241,7 @@ public:
     }
 };
 
+
 std::string testProjectConstraints(std::vector<TestCase>& test_cases) {
     for (const auto& test_case : test_cases) {
         PBDApp app;
@@ -239,11 +267,72 @@ std::string testProjectConstraints(std::vector<TestCase>& test_cases) {
             }
         }
     }
-    return "projectConstraints: PASSED\n";
+    return "Full constraints: PASSED\n";
 }
+
+
+std::string testStretchingConstraints(std::vector<TestCase>& test_cases) {
+    for (const auto& test_case : test_cases) {
+        PBDApp app;
+        test_case.init_app(app);
+        app.projectConstraints();
+
+        // compare app.x to test_case.x_next
+        if (app.x.rows() != test_case.x_next.rows() || app.x.cols() != test_case.x_next.cols()) {
+            std::string output = "Stretching Constraints: FAILED\n";
+            output += "Dimension mismatch: expected (" + std::to_string(test_case.x_next.rows()) + ", " + std::to_string(test_case.x_next.cols()) + "), got ("
+                      + std::to_string(app.x.rows()) + ", " + std::to_string(app.x.cols()) + ")\n";
+            return output;
+        }
+        for (int i = 0; i < app.x.rows(); ++i) {
+            for (int j = 0; j < app.x.cols(); ++j) {
+                double diff = std::abs(app.x(i, j) - test_case.x_next(i, j));
+                if (diff > 1e-6) {
+                    std::string output = "Stretching Constraints: FAILED\n";
+                    output += "Value mismatch at (" + std::to_string(i) + ", " + std::to_string(j) + "): expected "
+                              + std::to_string(test_case.x_next(i, j)) + ", got " + std::to_string(app.x(i, j)) + "\n";
+                    return output;
+                }
+            }
+        }
+    }
+    return "Stretching constraints: PASSED\n";
+}
+
+
+std::string testBendingConstraints(std::vector<TestCase>& test_cases) {
+    for (const auto& test_case : test_cases) {
+        PBDApp app;
+        test_case.init_app(app);
+        app.projectConstraints();
+
+        // compare app.x to test_case.x_next
+        if (app.x.rows() != test_case.x_next.rows() || app.x.cols() != test_case.x_next.cols()) {
+            std::string output = "Bending Constraints: FAILED\n";
+            output += "Dimension mismatch: expected (" + std::to_string(test_case.x_next.rows()) + ", " + std::to_string(test_case.x_next.cols()) + "), got ("
+                      + std::to_string(app.x.rows()) + ", " + std::to_string(app.x.cols()) + ")\n";
+            return output;
+        }
+        for (int i = 0; i < app.x.rows(); ++i) {
+            for (int j = 0; j < app.x.cols(); ++j) {
+                double diff = std::abs(app.x(i, j) - test_case.x_next(i, j));
+                if (diff > 1e-6) {
+                    std::string output = "Bending Constraints: FAILED\n";
+                    output += "Value mismatch at (" + std::to_string(i) + ", " + std::to_string(j) + "): expected "
+                              + std::to_string(test_case.x_next(i, j)) + ", got " + std::to_string(app.x(i, j)) + "\n";
+                    return output;
+                }
+            }
+        }
+    }
+    return "Bending constraints: PASSED\n";
+}
+
 
 std::map<std::string, std::function<std::string(std::vector<TestCase>&)>> tests = {
     {"testProjectConstraints", testProjectConstraints},
+    {"testStretchingConstraints", testStretchingConstraints},
+    {"testBendingConstraints", testBendingConstraints}
 };
 
 
@@ -262,6 +351,32 @@ void generatePBDTests() {
     test_case.save_next_state(app);
     test_cases.push_back(test_case);
 
+    TestCase test_case_stretching;
+    test_case_stretching.test_name = "testStretchingConstraints";
+    PBDApp app_stretching = test_case_stretching.create_app_for_test_creation();
+    app_stretching.x_prev = app_stretching.x;
+    app_stretching.applyGravity();
+    app_stretching.dampVelocities();
+    app_stretching.advancePositions();
+    app_stretching.hinge_indices.resize(0, 0); // disable bending constraints
+    test_case_stretching.save_current_state(app_stretching);
+    app_stretching.projectConstraints();
+    test_case_stretching.save_next_state(app_stretching);
+    test_cases.push_back(test_case_stretching);
+
+    TestCase test_case_bending;
+    test_case_bending.test_name = "testBendingConstraints";
+    PBDApp app_bending = test_case_bending.create_app_for_test_creation();
+    app_bending.x_prev = app_bending.x;
+    app_bending.applyGravity();
+    app_bending.dampVelocities();
+    app_bending.advancePositions();
+    app_bending.edge_indices.resize(0, 0); // disable stretching constraints
+    test_case_bending.save_current_state(app_bending);
+    app_bending.projectConstraints();
+    test_case_bending.save_next_state(app_bending);
+    test_cases.push_back(test_case_bending);
+
     std::ofstream fout("PBDTestCases.dat");
     if (!fout) {
         throw std::runtime_error("Could not open file!");
@@ -272,8 +387,9 @@ void generatePBDTests() {
 
     fout.close();
 
-    std::cout << "Test cases generated and saved to 'fluidTests.dat'" << std::endl;
+    std::cout << "Test cases generated and saved to 'PBDTestCases.dat'" << std::endl;
 }
+
 
 std::string PBDApp::m_check() {
     std::string check_info;
@@ -281,10 +397,11 @@ std::string PBDApp::m_check() {
     // generatePBDTests();
     
     std::map<std::string, std::vector<TestCase>> test_cases;
-    std::ifstream fin("4_pbd/TestCases.dat");
-    if (!fin) {
+    auto file_path_opt = find_file_in_subpaths();
+    if (!file_path_opt.has_value()) {
         return "ERROR: Could not open test file '4_pbd/TestCases.dat'!";
     }
+    std::ifstream fin(file_path_opt.value());
     std::string line;
     std::vector<std::string> lines;
     while (std::getline(fin, line)) {
@@ -299,7 +416,7 @@ std::string PBDApp::m_check() {
     }
     fin.close();
 
-    std::cout << "Loaded " << lines.size() << " test cases from 'fluidTests.dat'" << std::endl;
+    std::cout << "Loaded " << lines.size() << " test cases from 'TestCases.dat'" << std::endl;
 
     for (auto &test : tests) {
         const std::string &test_name = test.first;

@@ -33,12 +33,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../include)
 # Add your project files
 file(GLOB SRCFILES_TEMPLATE *.cpp helper/*.cpp template/*.cpp)
 file(GLOB HFILES_TEMPLATE *.h helper/*.h template/*.h)
-file(GLOB SRCFILES_SOLUTION *.cpp helper/*.cpp solution/*.cpp)
-file(GLOB HFILES_SOLUTION *.h helper/*.h solution/*.h)
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/TestCases.dat" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_definitions(-DIGL_VIEWER_VIEWER_QUIET)
 add_executable(3_fluid ${SRCFILES_TEMPLATE} ${HFILES_TEMPLATE} ${LIBFILES} )
 target_link_libraries(3_fluid igl::core glfw glad imgui polyscope)
-add_executable(3_fluid_solution ${SRCFILES_SOLUTION} ${HFILES_SOLUTION} ${LIBFILES} )
-target_link_libraries(3_fluid_solution igl::core glfw glad imgui polyscope)

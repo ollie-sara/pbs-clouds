@@ -6,8 +6,8 @@
 #include "CameraHelper.h"
 #include <iostream>
 
-#include "helper/Grid2.h"
-#include "helper/MACGrid2.h"
+#include "helper/Grid3.h"
+#include "helper/MACGrid3.h"
 
 #define CAMERA_PAN_SENSITIVITY 0.003f
 #define CAMERA_ROTATE_SENSITIVITY 0.003f
@@ -22,6 +22,9 @@ public:
     int m_field_visualized = 0;
     bool m_show_velocity = false;
     bool m_show_grid = false;
+    
+    bool m_show_volume = false; 
+    int m_z_slice = 0;
 
     double m_dt = 0.07;
     double m_tolerance = 1e-5;
@@ -29,29 +32,32 @@ public:
     bool m_use_wind = false;
     bool m_use_maccormack = false;
 
-    int m_res_x = 128;
-    int m_res_y = 192;
+    int m_res_x = 64; 
+    int m_res_y = 96;
+    int m_res_z = 64;
     double m_size_x = 1.0;
     double m_size_y;
+    double m_size_z;
     double m_dx;
 
-    Grid2 p_density;
-    Grid2 p_pressure;
-    Grid2 p_divergence;
-    Grid2 p_vorticity;
+    Grid3 p_density;
+    Grid3 p_pressure;
+    Grid3 p_divergence;
+    Grid3 p_vorticity;
 
-    MACGrid2 p_velocity;
-    MACGrid2 p_force;
+    MACGrid3 p_velocity;
+    MACGrid3 p_force;
 
-    /// Rendering
+    // Temporary buffers to avoid allocation
+    Array3d m_tmp_d, m_tmp_u, m_tmp_v, m_tmp_w;
+    Array3d m_tmp_d_fwd, m_tmp_u_fwd, m_tmp_v_fwd, m_tmp_w_fwd;
+    Array3d m_tmp_d_bwd, m_tmp_u_bwd, m_tmp_v_bwd, m_tmp_w_bwd;
+
     MatrixXF render_V;
     MatrixXI render_F;
     double render_v_scale = 0.1;
 
-    /// Camera state
     PBSCamera app_camera;
-
-    /// Implementation correctness checking
     std::string m_check_info;
 
     void mainLoop() override
@@ -65,22 +71,38 @@ public:
 
     void resetSimulation()
     {
-        // Allocate grids.
         m_dx = m_size_x / m_res_x;
         m_size_y = m_dx * m_res_y;
+        m_size_z = m_dx * m_res_z;
 
-        p_density = Grid2(m_res_x, m_res_y, m_dx);
-        p_pressure = Grid2(m_res_x, m_res_y, m_dx);
-        p_divergence = Grid2(m_res_x, m_res_y, m_dx);
-        p_vorticity = Grid2(m_res_x, m_res_y, m_dx);
+        p_density = Grid3(m_res_x, m_res_y, m_res_z, m_dx);
+        p_pressure = Grid3(m_res_x, m_res_y, m_res_z, m_dx);
+        p_divergence = Grid3(m_res_x, m_res_y, m_res_z, m_dx);
+        p_vorticity = Grid3(m_res_x, m_res_y, m_res_z, m_dx);
 
-        p_velocity = MACGrid2(m_res_x, m_res_y, m_dx);
-        p_force = MACGrid2(m_res_x, m_res_y, m_dx);
+        p_velocity = MACGrid3(m_res_x, m_res_y, m_res_z, m_dx);
+        p_force = MACGrid3(m_res_x, m_res_y, m_res_z, m_dx);
 
-        // Get mesh for rendering from any grid.
+        // Resize temporary buffers
+        m_tmp_d = Array3d(m_res_x, m_res_y, m_res_z);
+        m_tmp_u = Array3d(m_res_x + 1, m_res_y, m_res_z);
+        m_tmp_v = Array3d(m_res_x, m_res_y + 1, m_res_z);
+        m_tmp_w = Array3d(m_res_x, m_res_y, m_res_z + 1);
+
+        m_tmp_d_fwd = Array3d(m_res_x, m_res_y, m_res_z);
+        m_tmp_u_fwd = Array3d(m_res_x + 1, m_res_y, m_res_z);
+        m_tmp_v_fwd = Array3d(m_res_x, m_res_y + 1, m_res_z);
+        m_tmp_w_fwd = Array3d(m_res_x, m_res_y, m_res_z + 1);
+
+        m_tmp_d_bwd = Array3d(m_res_x, m_res_y, m_res_z);
+        m_tmp_u_bwd = Array3d(m_res_x + 1, m_res_y, m_res_z);
+        m_tmp_v_bwd = Array3d(m_res_x, m_res_y + 1, m_res_z);
+        m_tmp_w_bwd = Array3d(m_res_x, m_res_y, m_res_z + 1);
+
         p_density.getMesh(render_V, render_F);
 
-        // Initialize fields to zero.
+        m_z_slice = m_res_z / 2;
+
         p_density.reset();
         p_pressure.reset();
         p_divergence.reset();
@@ -88,22 +110,12 @@ public:
         p_velocity.reset();
         p_force.reset();
 
-        // Initialize density
-        p_density.applySource(0.45, 0.55, 0.1, 0.15);
+        p_density.applySource(0.45, 0.55, 0.1, 0.15, 0.45, 0.55);
     }
 
     void makeAnalysisWindow() override
     {
-        if (ImGui::Button("Check Assignment"))
-        {
-            m_check_info = m_check();
-        }
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(10, 10, 10, 255));
-        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
-        ImGui::BeginChild("ScrollingRegion", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
-        ImGui::TextWrapped("%s", m_check_info.c_str());
-        ImGui::EndChild();
-        ImGui::PopStyleColor(2);
+        // Keep empty since we dont have a test
     }
 
     void makeConfigWindow() override
@@ -124,6 +136,13 @@ public:
         {
             std::vector<std::string> field_names = {"Density", "Pressure", "Divergence", "Vorticity"};
             ImGui::Combo("Fields", &m_field_visualized, field_names);
+            
+            // 3D Controls
+            ImGui::Checkbox("Show Volumetric 3D", &m_show_volume);
+            if (!m_show_volume) {
+                ImGui::SliderInt("Z Slice", &m_z_slice, 0, m_res_z - 1);
+            }
+            
             ImGui::Checkbox("Show Velocity", &m_show_velocity);
             ImGui::Checkbox("Show Grid", &m_show_grid);
         }
@@ -139,67 +158,86 @@ public:
 
     FluidApp()
     {
-        /// Initialize camera.
-        app_camera.eye = Vector3F(0.5, 0.75, 5);
-        app_camera.center = Vector3F(0.5, 0.75, 0);
+        // Move camera back to see the whole volume
+        app_camera.eye = Vector3F(0.5, 0.5, 2.0); 
+        app_camera.center = Vector3F(0.5, 0.5, 0.5);
         app_camera.set_up_direction(Vector3F(0, 1, 0));
-        app_camera.height = 0.80;
+        app_camera.height = 1.0;
 
-        /// Initialize simulation state.
         resetSimulation();
     }
 
     void getViewerData(std::vector<PBSViewerData> &viewer_data, PBSCamera &viewer_camera) override
     {
         viewer_data.clear();
-
-        /// Simulation grid.
         viewer_data.emplace_back();
         PBSViewerData &viewer_data_grid = viewer_data.back();
 
-        Grid2 grid;
+        Grid3 grid;
         switch (m_field_visualized)
         {
-        case 0:
-            grid = p_density;
-            break;
-        case 1:
-            grid = p_pressure;
-            break;
-        case 2:
-            grid = p_divergence;
-            break;
-        case 3:
-            grid = p_vorticity;
-            break;
-        default:
-            assert(0);
-            break;
+        case 0: grid = p_density; break;
+        case 1: grid = p_pressure; break;
+        case 2: grid = p_divergence; break;
+        case 3: grid = p_vorticity; break;
+        default: assert(0); break;
         }
 
-        viewer_data_grid.mesh_v = render_V;
-        viewer_data_grid.mesh_f = render_F;
-        grid.getColors(viewer_data_grid.mesh_c, m_field_visualized == 0 ? false : true, true);
+        if (m_show_volume)
+        {
+            // 3d rendering
+            // Generate points for cells with density > 0.01
+            grid.getVolumetricPoints(viewer_data_grid.points, viewer_data_grid.points_c, 0.01);
+            
+            // Clear faces to force point rendering
+            viewer_data_grid.mesh_f.resize(0, 3);
+            viewer_data_grid.mesh_v.resize(0, 3); // Also clear mesh vertices
+            
+            viewer_data_grid.show_lines = false; // Grid lines look messy in 3D
+            viewer_data_grid.point_size = 0.005; // Very small points for smoke effect
+            viewer_data_grid.alpha = 0.3;
+            viewer_data_grid.points_quad = true; // Better point rendering
+        }
+        else
+        {
+            // slice rendering
+            viewer_data_grid.mesh_v = render_V;
+            viewer_data_grid.mesh_f = render_F;
+            grid.getColors(viewer_data_grid.mesh_c, m_z_slice, m_field_visualized == 0 ? false : true, true);
+            viewer_data_grid.show_lines = m_show_grid;
+        }
+
         viewer_data_grid.mesh_flat_material = true;
-        viewer_data_grid.show_lines = m_show_grid;
 
         if (m_show_velocity)
         {
             viewer_data_grid.edge_width = m_dx * 0.1;
-
             viewer_data_grid.lines_v.resize(m_res_x * m_res_y * 2, 3);
             viewer_data_grid.lines_e.resize(m_res_x * m_res_y, 2);
             viewer_data_grid.lines_c.resize(m_res_x * m_res_y, 3);
 
             auto &vx = p_velocity.x();
             auto &vy = p_velocity.y();
+            auto &vz = p_velocity.z();
+            
+            // If in volume mode, show velocity at center, else at slice
+            int z_view = m_show_volume ? (m_res_z/2) : m_z_slice;
+            double z_pos = z_view * m_dx;
+
+            // Safe bounds for velocity components (staggered grid)
+            int safe_z_u = std::max(0, std::min(z_view, (int)vx.size(2) - 1));
+            int safe_z_v = std::max(0, std::min(z_view, (int)vy.size(2) - 1));
+            int safe_z_w = std::max(0, std::min(z_view, (int)vz.size(2) - 1));
 
             for (int y = 0; y < m_res_y; y++)
             {
                 for (int x = 0; x < m_res_x; x++)
                 {
-                    Eigen::RowVector3d p0 = Eigen::RowVector3d((x + 0.5) * m_dx, (y + 0.5) * m_dx, 0);
-                    Eigen::RowVector3d v = Eigen::RowVector3d((vx(x, y) + vx(x + 1, y)) / 2.0, (vy(x, y) + vy(x, y + 1)) / 2.0, 0);
+                    Eigen::RowVector3d p0 = Eigen::RowVector3d((x + 0.5) * m_dx, (y + 0.5) * m_dx, z_pos);
+                    double u_val = (vx(x, y, safe_z_u) + vx(x + 1, y, safe_z_u)) / 2.0;
+                    double v_val = (vy(x, y, safe_z_v) + vy(x, y + 1, safe_z_v)) / 2.0;
+                    double w_val = (vz(x, y, safe_z_w) + vz(x, y, safe_z_w + 1)) / 2.0;
+                    Eigen::RowVector3d v = Eigen::RowVector3d(u_val, v_val, w_val);
                     Eigen::RowVector3d p1 = p0 + v * render_v_scale;
 
                     int i = (y * m_res_x + x);
@@ -209,29 +247,18 @@ public:
                 }
             }
             viewer_data_grid.lines_c.setZero();
-            if (m_field_visualized == 0)
-            {
-                viewer_data_grid.lines_c.col(1).setConstant(1.0);
-            }
-            else
-            {
-                viewer_data_grid.lines_c.setOnes();
-            }
+            if (m_field_visualized == 0) viewer_data_grid.lines_c.col(1).setConstant(1.0);
+            else viewer_data_grid.lines_c.setOnes();
         }
 
-        /// Copy camera state.
         viewer_camera = app_camera;
     }
 
     bool callbackKeyPressed(const PBSControlState &control_state, int key) override
     {
-        switch (key)
-        {
-        case ImGuiKey_Space:
-            m_simulating = !m_simulating;
-            break;
-        default:
-            break;
+        switch (key) {
+        case ImGuiKey_Space: m_simulating = !m_simulating; break;
+        default: break;
         }
         return false;
     }
@@ -239,7 +266,13 @@ public:
     bool callbackMouseMove(const PBSControlState &control_state, const Vector2F &mouse_pos,
                            const Vector2F &mouse_delta) override
     {
+        // Left Click = Rotate (Orbit)
         if (control_state.modifiers[MOUSE_LEFT])
+        {
+            CameraHelper::rotateCameraFromDrag(app_camera, mouse_delta, CAMERA_ROTATE_SENSITIVITY);
+        }
+        // Right Click = Pan (Move)
+        else if (control_state.modifiers[MOUSE_RIGHT])
         {
             CameraHelper::panCameraFromDrag(app_camera, mouse_delta, CAMERA_PAN_SENSITIVITY);
         }
@@ -252,14 +285,13 @@ public:
         Vector3F camera_dist = app_camera.eye - app_camera.center;
         app_camera.eye = app_camera.center + camera_dist * (1.0 - CAMERA_ZOOM_SENSITIVITY * t);
         app_camera.height = app_camera.height * (1.0 - CAMERA_ZOOM_SENSITIVITY * t);
-
         return false;
     }
 
     bool step()
     {
         // apply source in density field
-        p_density.applySource(0.45, 0.55, 0.1, 0.15);
+        p_density.applySource(0.45, 0.55, 0.1, 0.15, 0.45, 0.55);
 
         // external forces
         addBuoyancyForce();
@@ -303,86 +335,190 @@ public:
     void setBoundaryConditions()
     {
         // x-velocity
-        Array2d &u = p_velocity.x();
+        Array3d &u = p_velocity.x();
         int sx = u.size(0);
         int sy = u.size(1);
+        int sz = u.size(2);
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int y = 0; y < sy; ++y)
+            {
+                // du/dx = 0 at left and right boundaries (Neumann BC)
+                u(0, y, z) = u(2, y, z);
+                u(sx - 1, y, z) = u(sx - 3, y, z);
+            }
+        }
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int x = 0; x < sx; ++x)
+            {
+                // u = 0 at top and bottom boundaries (Dirichlet BC)
+                u(x, 0, z) = 0;
+                u(x, sy - 1, z) = 0;
+            }
+        }
+        
         for (int y = 0; y < sy; ++y)
         {
-            // du/dx = 0 at left and right boundaries (Neumann BC)
-            u(0, y) = u(2, y);
-            u(sx - 1, y) = u(sx - 3, y);
-        }
-        for (int x = 0; x < sx; ++x)
-        {
-            // u = 0 at top and bottom boundaries (Dirichlet BC)
-            u(x, 0) = 0;
-            u(x, sy - 1) = 0;
+            for (int x = 0; x < sx; ++x)
+            {
+                // u = 0 at front and back boundaries (Dirichlet BC)
+                u(x, y, 0) = 0;
+                u(x, y, sz - 1) = 0;
+            }
         }
 
         // y-velocity
-        Array2d &v = p_velocity.y();
+        Array3d &v = p_velocity.y();
         sx = v.size(0);
         sy = v.size(1);
-        for (int x = 0; x < sx; ++x)
+        sz = v.size(2);
+        
+        for (int z = 0; z < sz; ++z)
         {
-            // dv/dy = 0 at top and bottom boundaries (Neumann BC)
-            v(x, 0) = v(x, 2);
-            v(x, sy - 1) = v(x, sy - 3);
+            for (int x = 0; x < sx; ++x)
+            {
+                // dv/dy = 0 at top and bottom boundaries (Neumann BC)
+                v(x, 0, z) = v(x, 2, z);
+                v(x, sy - 1, z) = v(x, sy - 3, z);
+            }
         }
-        sx = v.size(0);
-        sy = v.size(1);
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int y = 0; y < sy; ++y)
+            {
+                // v = 0 at left and right boundaries (Dirichlet BC)
+                v(0, y, z) = 0;
+                v(sx - 1, y, z) = 0;
+            }
+        }
+        
         for (int y = 0; y < sy; ++y)
         {
-            // v = 0 at left and right boundaries (Dirichlet BC)
-            v(0, y) = 0;
-            v(sx - 1, y) = 0;
+            for (int x = 0; x < sx; ++x)
+            {
+                // v = 0 at front and back boundaries (Dirichlet BC)
+                v(x, y, 0) = 0;
+                v(x, y, sz - 1) = 0;
+            }
+        }
+        
+        // z-velocity
+        Array3d &w = p_velocity.z();
+        sx = w.size(0);
+        sy = w.size(1);
+        sz = w.size(2);
+        
+        for (int y = 0; y < sy; ++y)
+        {
+            for (int x = 0; x < sx; ++x)
+            {
+                // dw/dz = 0 at front and back boundaries (Neumann BC)
+                w(x, y, 0) = w(x, y, 2);
+                w(x, y, sz - 1) = w(x, y, sz - 3);
+            }
+        }
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int y = 0; y < sy; ++y)
+            {
+                // w = 0 at left and right boundaries (Dirichlet BC)
+                w(0, y, z) = 0;
+                w(sx - 1, y, z) = 0;
+            }
+        }
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int x = 0; x < sx; ++x)
+            {
+                // w = 0 at top and bottom boundaries (Dirichlet BC)
+                w(x, 0, z) = 0;
+                w(x, sy - 1, z) = 0;
+            }
         }
 
         // pressure
-        Array2d &p = p_pressure.x();
+        Array3d &p = p_pressure.x();
         sx = p.size(0);
         sy = p.size(1);
+        sz = p.size(2);
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int y = 0; y < sy; ++y)
+            {
+                // dp/dx = 0 at left and right boundaries (Neumann BC)
+                p(0, y, z) = p(1, y, z);
+                p(sx - 1, y, z) = p(sx - 2, y, z);
+            }
+        }
+        
+        for (int z = 0; z < sz; ++z)
+        {
+            for (int x = 0; x < sx; ++x)
+            {
+                // dp/dy = 0 at top and bottom boundaries (Neumann BC)
+                p(x, 0, z) = p(x, 1, z);
+                p(x, sy - 1, z) = p(x, sy - 2, z);
+            }
+        }
+        
         for (int y = 0; y < sy; ++y)
         {
-            // dp/dx = 0 at left and right boundaries (Neumann BC)
-            p(0, y) = p(1, y);
-            p(sx - 1, y) = p(sx - 2, y);
-        }
-        for (int x = 0; x < sx; ++x)
-        {
-            // dp/dy = 0 at top and bottom boundaries (Neumann BC)
-            p(x, 0) = p(x, 1);
-            p(x, sy - 1) = p(x, sy - 2);
+            for (int x = 0; x < sx; ++x)
+            {
+                // dp/dz = 0 at front and back boundaries (Neumann BC)
+                p(x, y, 0) = p(x, y, 1);
+                p(x, y, sz - 1) = p(x, y, sz - 2);
+            }
         }
     }
 
     void computeDivergence()
     {
         // calculate divergence
-        for (int y = 1; y < m_res_y - 1; ++y)
+        for (int z = 1; z < m_res_z - 1; ++z)
         {
-            for (int x = 1; x < m_res_x - 1; ++x)
+            for (int y = 1; y < m_res_y - 1; ++y)
             {
-                double dudx = (p_velocity.x()(x + 1, y) - p_velocity.x()(x, y)) / m_dx;
-                double dvdy = (p_velocity.y()(x, y + 1) - p_velocity.y()(x, y)) / m_dx;
-                // if (std::abs(dudx + dvdy) > 1e-10)
-                //     std::cout << "divergence at (" << x << "," << y << "):" << dudx + dvdy << std::endl;
-
-                p_divergence.x()(x, y) = dudx + dvdy;
+                for (int x = 1; x < m_res_x - 1; ++x)
+                {
+                    double dudx = (p_velocity.x()(x + 1, y, z) - p_velocity.x()(x, y, z)) / m_dx;
+                    double dvdy = (p_velocity.y()(x, y + 1, z) - p_velocity.y()(x, y, z)) / m_dx;
+                    double dwdz = (p_velocity.z()(x, y, z + 1) - p_velocity.z()(x, y, z)) / m_dx;
+                    
+                    p_divergence.x()(x, y, z) = dudx + dvdy + dwdz;
+                }
             }
         }
     }
 
     void computeVorticity()
     {
-        // calculate vorticity
-        for (int y = 2; y < m_res_y - 2; ++y)
+        // calculate vorticity magnitude
+        for (int z = 1; z < m_res_z - 1; ++z)
         {
-            for (int x = 2; x < m_res_x - 2; ++x)
+            for (int y = 1; y < m_res_y - 1; ++y)
             {
-                double dudy = (p_velocity.x()(x, y + 1) - p_velocity.x()(x, y - 1)) * 0.5 / m_dx;
-                double dvdx = (p_velocity.y()(x + 1, y) - p_velocity.y()(x - 1, y)) * 0.5 / m_dx;
-                p_vorticity.x()(x, y) = dvdx - dudy;
+                for (int x = 1; x < m_res_x - 1; ++x)
+                {
+                    // Central differences for derivatives
+                    double wy = (p_velocity.x()(x, y, z + 1) - p_velocity.x()(x, y, z - 1)) / (2 * m_dx) - 
+                                (p_velocity.z()(x + 1, y, z) - p_velocity.z()(x - 1, y, z)) / (2 * m_dx);
+                                
+                    double wx = (p_velocity.z()(x, y + 1, z) - p_velocity.z()(x, y - 1, z)) / (2 * m_dx) - 
+                                (p_velocity.y()(x, y, z + 1) - p_velocity.y()(x, y, z - 1)) / (2 * m_dx);
+                                
+                    double wz = (p_velocity.y()(x + 1, y, z) - p_velocity.y()(x - 1, y, z)) / (2 * m_dx) - 
+                                (p_velocity.x()(x, y + 1, z) - p_velocity.x()(x, y - 1, z)) / (2 * m_dx);
+                                
+                    p_vorticity.x()(x, y, z) = sqrt(wx*wx + wy*wy + wz*wz);
+                }
             }
         }
     }
@@ -393,15 +529,13 @@ public:
     void addWindForce();
     void applyForce();
 
-public:
-    // FluidSim.cpp
     void solvePoisson();
     void correctVelocity();
     void advectValues();
-    void advectDensitySL(const Array2d &u, const Array2d &v);
-    void advectVelocitySL(const Array2d &u, const Array2d &v);
-    void MacCormackUpdate(const Array2d &d, const Array2d &d_forward, const Array2d &u, const Array2d &u_forward, const Array2d &v, const Array2d &v_forward);
-    void MacCormackClamp(const Array2d &d, const Array2d &d_forward, const Array2d &u, const Array2d &u_forward, const Array2d &v, const Array2d &v_forward);
+    void advectDensitySL(const Array3d &u, const Array3d &v, const Array3d &w);
+    void advectVelocitySL(const Array3d &u, const Array3d &v, const Array3d &w);
+    void MacCormackUpdate(const Array3d &d, const Array3d &d_forward, const Array3d &u, const Array3d &u_forward, const Array3d &v, const Array3d &v_forward, const Array3d &w, const Array3d &w_forward);
+    void MacCormackClamp(const Array3d &d, const Array3d &d_forward, const Array3d &u, const Array3d &u_forward, const Array3d &v, const Array3d &v_forward, const Array3d &w, const Array3d &w_forward);
 
 public:
     // Test.cpp

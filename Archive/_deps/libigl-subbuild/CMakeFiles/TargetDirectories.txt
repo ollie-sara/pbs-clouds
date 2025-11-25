@@ -1,0 +1,3 @@
+/mnt/d/Dev/pbs-clouds/_deps/libigl-subbuild/CMakeFiles/libigl-populate.dir
+/mnt/d/Dev/pbs-clouds/_deps/libigl-subbuild/CMakeFiles/edit_cache.dir
+/mnt/d/Dev/pbs-clouds/_deps/libigl-subbuild/CMakeFiles/rebuild_cache.dir

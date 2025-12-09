@@ -1,5 +1,4 @@
 // CloudSim.compute (fixed)
-// Globals, single declarations only
 
 #pragma kernel InitFields
 #pragma kernel Advect
@@ -11,14 +10,15 @@
 #pragma kernel SubtractGradient
 #pragma kernel EnforceBoundaries
 #pragma kernel Vorticity
+#pragma kernel DebugReadback
 
 
-// --- GLOBAL TEXTURES ---
+// --- GLOBAL TEXTURES (Note: Theta, Qv, Qc, Div, Pressure are now float (RFloat) instead of float4) ---
 // Initialization outputs
-RWTexture3D<float> Theta;          // InitFields writes
+RWTexture3D<float> Theta;         
 RWTexture3D<float> Qv;
 RWTexture3D<float> Qc;
-RWTexture3D<float4> Velocity;      // init output (use same name in C# binding)
+RWTexture3D<float4> Velocity;      
 
 // Advect / Solver usage (consistent names for Read/Write pairs)
 Texture3D<float4> ReadVelocity;
@@ -34,25 +34,32 @@ RWTexture3D<float> WriteQv;
 RWTexture3D<float> WriteQc;
 
 // Pressure / divergence
-RWTexture3D<float4> WriteDivergence;
-Texture3D<float4> ReadDivergence;
+RWTexture3D<float> WriteDivergence;
+Texture3D<float> ReadDivergence;
 
-Texture3D<float4> ReadPressure;
-RWTexture3D<float4> WritePressure;
+Texture3D<float> ReadPressure;
+RWTexture3D<float> WritePressure;
 
 // Boundaries
 RWTexture3D<float4> BoundaryVelocity;
 RWTexture3D<float4> BoundaryDensity;
 
+// Debug Buffer (for GPU->CPU readback)
+RWStructuredBuffer<float4> DebugBuffer; 
+
 // --- GLOBAL UNIFORMS ---
 int resolution;
 float dt;
+
+float gamma;
 
 float theta0;
 float thetaLapse;
 float qv0;
 float Hq;
 float domainHeight;
+float g;
+float Rd;
 
 float3 bubbleCenter;
 float  bubbleRadius;
@@ -67,9 +74,11 @@ float Cp;
 
 float SwirlStrength;
 float Buoyancy;
+float Randomness;
 float Time;
 float3 SourcePos;
 float SourceRadius;
+float3 DebugCoord; // Normalized coordinate for debug sampling
 
 float VorticityStrength;
 
@@ -92,29 +101,27 @@ void InitFields(uint3 id : SV_DispatchThreadID)
     int res = resolution;
     if (id.x >= res || id.y >= res || id.z >= res) return;
 
-   float3 uvw = (float3(id) + 0.5) / (float)resolution;
+    float3 uvw = (float3(id) + 0.5) / (float)resolution;
+    float z_norm = uvw.y; // Normalized height [0, 1]
+    
+    float z_m = z_norm * domainHeight; // Height in meters
 
-    float z = uvw.y * domainHeight;
+    // 1. Initial Theta Profile: Potential temperature profile given as an initial condition
+    float theta = theta0 + thetaLapse * z_m;
 
-    float theta = theta0 + thetaLapse * z;
-
-    float d = distance(uvw, bubbleCenter); // note: we still need bubbleCenter & bubble params - declare if present in your original shader
-    // If your original declared bubbleCenter etc. at top, keep them. (If not, remove these lines.)
-    // For minimal changes, ensure bubbleCenter, bubbleRadius, bubbleDeltaTheta are declared globally if used.
-
-    // Use safe defaults if bubble variables are not declared:
-    // (If you need the bubble variables, add them to globals: float3 bubbleCenter; float bubbleRadius; float bubbleDeltaTheta;)
-    #ifdef bubblePresent
-    if (d < bubbleRadius)
-    {
-        
-        theta += bubbleDeltaTheta ;
-    }
-    #endif
-
-    float qv = qv0 * exp(-z / Hq);
+    // 2. Initial Water Vapor Profile (qv), given as initial condition
+    float qv = qv0 - pow(10, -4) * z_m; 
+    
     float qc = 0.0;
     float4 vel = float4(0.0, 0.0, 0.0, 0.0);
+
+    // 3. Add the localized Thermal Bubble: This is the initial supply of heat that makes the air start rising
+    float dist = distance(uvw, bubbleCenter);
+    if (dist < bubbleRadius / domainHeight) // Convert C# radius (meters) to normalized units
+    {
+        float strength = (1.0 - dist * (domainHeight / bubbleRadius));
+        theta += saturate(strength) * bubbleDeltaTheta; 
+    }
 
     Theta[id] = theta;
     Qv[id] = qv;
@@ -155,9 +162,10 @@ void AdvectVelocity(uint3 id : SV_DispatchThreadID)
     float3 uvw = (id + 0.5) / (float)resolution;
     float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
     float3 oldPos = uvw - (velocity * dt);
-
+    oldPos = clamp(oldPos, 0.0, 1.0); // Clamp old position for boundary
+    
     float4 newVelocity = ReadVelocity.SampleLevel(_LinearClamp, oldPos, 0);
-    WriteVelocity[id] = newVelocity * 0.995;
+    WriteVelocity[id] = newVelocity * 0.999; // Damping for numerical stability
 }
 
 [numthreads(8,8,8)]
@@ -167,35 +175,50 @@ void AddForces (uint3 id : SV_DispatchThreadID)
     if (id.x >= res || id.y >= res || id.z >= res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
-    float dist = distance(uvw, SourcePos);
+    float z_m = uvw.y * domainHeight;
 
+    // Making the heat source continuous
+    float dist = distance(uvw, SourcePos);
     if (dist < SourceRadius)
     {
-        float4 currentDensity = WriteDensity[id];
-        WriteDensity[id] = saturate(currentDensity + float4(1,1,1,1) * dt * 2.0);
+        WriteDensity[id] = saturate(WriteDensity[id] + float4(1,1,1,1) * dt * 2.0); // not needed but is still here
+        WriteTheta[id] += 5.0 * dt;
     }
 
-    float theta = WriteTheta[id];
-    float q_c   = WriteQc[id];
-    float q_v   = WriteQv[id];
-
+    // quantities for the air parcel - not background (which is the initially defined profile)
+    float theta_parc = WriteTheta[id];
+    float q_c_parc   = WriteQc[id];
+    float q_v_parc   = WriteQv[id];
     float3 currentVel = WriteVelocity[id].xyz;
+
+    // 1. Local Ambient (Background) Potential Temperature
+    float theta_amb = theta0 + thetaLapse * z_m; 
+    
+    // 2. Virtual Potential Temperature - a correction to the potential temperature 
+    float thetaV_parc = theta_parc * (1.0 + 0.61 * q_v_parc);
+    float thetaV_amb  = theta_amb  * (1.0 + 0.61 * qv0 - 0.0); // Assuming background air is unsaturated
+
+    // 3. Buoyancy Force (B) - slightly different than in paper but works better
+    float B = g * ( (thetaV_parc - thetaV_amb) / thetaV_amb ) * Buoyancy;
+
+    float MaxBuoyancy = 25.0; // Clamp buoyancy to prevent explosion
+    B = clamp(B, -MaxBuoyancy, MaxBuoyancy); 
+
+    float3 buoyancyForce = float3(0, B, 0);
+
+    // swirl - similar to vorticity in the paper
     float3 center = float3(0.5, 0.5, 0.5);
     float3 diff = uvw - center;
     float3 swirlDir = cross(diff, float3(0, 1, 0));
+    float density_val = WriteDensity[id].r; 
+    float3 swirlForce = swirlDir * SwirlStrength * density_val;
 
-    float density = WriteDensity[id].r;
-
-    float theta0_local = theta0;
-    float B = Buoyancy * ((theta / theta0_local) * (1.0 + 0.61 * q_v) - q_c);
-    float3 buoyancyForce = float3(0, B, 0);
-    float3 swirlForce = swirlDir * SwirlStrength * density;
-
-    WriteVelocity[id] = float4(currentVel + (buoyancyForce) * dt, 0);
+    // adding the forces - swirl is not added to observe just buoyancy effects
+    WriteVelocity[id] = float4(currentVel + (buoyancyForce ) * dt, 0);
 }
 
 
-
+// Function updating new quantities introduced in the paper: Theta, Qv, Qc for each time step after advection
 [numthreads(8,8,8)]
 void UpdateTheta(uint3 id : SV_DispatchThreadID)
 {
@@ -203,36 +226,74 @@ void UpdateTheta(uint3 id : SV_DispatchThreadID)
     if (id.x >= res || id.y >= res || id.z >= res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
-    float heightMeters = uvw.y * domainHeight;
-    float p = p0 * exp(-heightMeters / scaleHeight);
-
-    float RdOverCp = 0.286;
-    float Pi = pow(p / p0, RdOverCp);
+    float z_m = uvw.y * domainHeight;
 
     float theta = WriteTheta[id];
     float qv    = WriteQv[id];
     float qc    = WriteQc[id];
 
-    float T = theta * Pi;
-    float q_s = (380.16 / p) * exp((17.67 * T) / (T + 243.5));
+
+    // calculate pressure at height
+    float p = p0 * (1 - pow( (z_m * gamma/theta0) , (g/(Rd*gamma) ) ) ); 
+     
+    // Calculate Pi = (P / P_ref)^(Rd/Cp)
+    // Rd/Cp approx 0.286
+    float Pi = pow((p / p0), 0.286); 
+    
+    // Temperature from potential temperature (T = theta * Pi)
+    float temp = theta * Pi; 
+    float temp_celsius = temp - 273.15; // Convert K to C
+
+    // Calculate Saturation Mixing Ratio (q_s) ---
+    // Saturation Vapor Pressure (Pa): 611.2 * exp((17.67 * T_c) / (T_c + 243.5))
+    //float e_s = 611.2 * exp((17.67 * temp_celsius) / (temp_celsius + 243.5)); 
+    // Saturation Mixing Ratio: q_s = (0.622 * e_s) / (P - e_s)
+    //float q_s = (0.622 * e_s) / (p - e_s); 
+    // ai proposed the above formula, looks slightly better but sticking to the one in the paper for now:
+    float q_s = 380/p * exp(17.27 * (temp_celsius) / (temp_celsius + 237.3)); 
+
+    //
+    // CRITICAL: Ensure Qv and Qc are never negative after advection/forcing
+    qv = max(0.0, qv);
+    qc = max(0.0, qc);
 
     float deltaC = 0.0;
+    
     if (qv > q_s)
     {
-        float cond = qv - q_s;
-        qv -= cond;
-        qc += cond;
-        deltaC = cond;
+        // Condensation
+        float condensation = qv - q_s;
+        qv -= condensation;
+        qc += condensation;
+        deltaC = condensation;
     }
-    else if (qv < q_s )
+    else if (qc > 0.0 && qv < q_s )
     {
-        float evap = min(qc, q_s - qv);
+        // Evaporation
+        float available_evap = q_s - qv;
+        float evap = min(qc, available_evap); 
         qv += evap;
         qc -= evap;
         deltaC = -evap;
     }
 
-    theta += (LatentHeat / (Cp * Pi)) * deltaC;
+    // --- 4. Latent Heat Release/Consumption ---
+    float Pi_current = pow((p / p0), 0.286);
+    
+    // New Safety Clamp: Prevent Delta Theta from being too large in one step.
+    // 100K is a huge change, but safer than 1800K. Adjust this if simulation still explodes.
+    float max_delta_theta = 100.0 * dt; 
+    
+    // updating theta
+    float dTheta = (LatentHeat / (Cp * Pi_current)) * deltaC;
+    
+    // Clamp dTheta to prevent explosion
+    dTheta = clamp(dTheta, -max_delta_theta, max_delta_theta); 
+    
+    theta += dTheta;
+
+    // Final physical clamps (Theta should not drop below absolute zero, for example)
+    theta = max(100.0, theta); // Theta must be positive (e.g., above 100K)
 
     WriteTheta[id] = theta;
     WriteQv[id] = qv;
@@ -260,7 +321,7 @@ void Divergence(uint3 id : SV_DispatchThreadID)
     float3 vF = ReadVelocity[front].xyz;
 
     float div = 0.5 * ( (vR.x - vL.x) + (vU.y - vD.y) + (vF.z - vB.z) );
-    WriteDivergence[id] = float4(div, 0, 0, 0);
+    WriteDivergence[id] = div; // Write single float
 }
 
 [numthreads(8,8,8)]
@@ -276,16 +337,16 @@ void Jacobi(uint3 id : SV_DispatchThreadID)
     int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
     int3 front  = int3(id.x, id.y, min(resolution-1, (int)id.z + 1));
 
-    float pL = ReadPressure[left].r;
-    float pR = ReadPressure[right].r;
-    float pD = ReadPressure[down].r;
-    float pU = ReadPressure[up].r;
-    float pB = ReadPressure[back].r;
-    float pF = ReadPressure[front].r;
+    float pL = ReadPressure[left];
+    float pR = ReadPressure[right];
+    float pD = ReadPressure[down];
+    float pU = ReadPressure[up];
+    float pB = ReadPressure[back];
+    float pF = ReadPressure[front];
 
-    float div = ReadDivergence[id].r;
+    float div = ReadDivergence[id];
     float newPressure = (pL + pR + pD + pU + pB + pF - div) / 6.0;
-    WritePressure[id] = float4(newPressure, 0, 0, 0);
+    WritePressure[id] = newPressure; // Write single float
 }
 
 [numthreads(8,8,8)]
@@ -301,12 +362,12 @@ void SubtractGradient(uint3 id : SV_DispatchThreadID)
     int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
     int3 front  = int3(id.x, id.y, min(resolution-1, (int)id.z + 1));
 
-    float pL = ReadPressure[left].r;
-    float pR = ReadPressure[right].r;
-    float pD = ReadPressure[down].r;
-    float pU = ReadPressure[up].r;
-    float pB = ReadPressure[back].r;
-    float pF = ReadPressure[front].r;
+    float pL = ReadPressure[left];
+    float pR = ReadPressure[right];
+    float pD = ReadPressure[down];
+    float pU = ReadPressure[up];
+    float pB = ReadPressure[back];
+    float pF = ReadPressure[front];
 
     float3 oldVelocity = ReadVelocity[id].xyz;
     float3 grad = float3(pR - pL, pU - pD, pF - pB) * 0.5;
@@ -329,11 +390,12 @@ void EnforceBoundaries (uint3 id : SV_DispatchThreadID)
 
     if (touchingWall)
     {
+        // No-slip boundary: velocity = 0
         vel = float3(0,0,0);
     }
 
     BoundaryVelocity[id] = float4(vel, 0);
-    // BoundaryDensity left unchanged on purpose (as in your text)
+    // BoundaryDensity left unchanged
 }
 
 [numthreads(8,8,8)]
@@ -357,11 +419,46 @@ void Vorticity(uint3 id : SV_DispatchThreadID)
     float3 vF = WriteVelocity[front].xyz;
 
     float3 curl = float3(
-        (vU.z - vD.z) - (vF.y - vB.y),
-        (vF.x - vB.x) - (vR.z - vL.z),
-        (vR.y - vL.y) - (vU.x - vD.x)
+        (vU.z - vD.z) - (vF.y - vB.y), // omega_x
+        (vF.x - vB.x) - (vR.z - vL.z), // omega_y
+        (vR.y - vL.y) - (vU.x - vD.x)  // omega_z
     ) * 0.5;
 
     float3 force = curl * VorticityStrength * dt;
     WriteVelocity[id] = float4(WriteVelocity[id].xyz + force, 0);
+}
+
+[numthreads(1,1,1)] // Only dispatch 1 thread from CPU
+void DebugReadback(uint3 id : SV_DispatchThreadID)
+{
+    // Sample the required values from the READ textures at the DebugCoord
+    float theta = ReadTheta.SampleLevel(_LinearClamp, DebugCoord, 0);
+    float qv    = ReadQv.SampleLevel(_LinearClamp, DebugCoord, 0);
+    float qc    = ReadQc.SampleLevel(_LinearClamp, DebugCoord, 0);
+    
+    // Height in meters
+    float z_m = DebugCoord.y * domainHeight;
+
+    // --- 1. Calculate Pressure (P) using your new formula ---
+    // Note: Assumes gamma, theta0, g, and Rd are correctly passed as uniforms from C#
+    float p = p0 * (1 - pow( (z_m * gamma / theta0) , (g / (Rd * gamma) ) ) ); 
+
+    // --- 2. Saturation Mixing Ratio (q_s) Calculation using your new formula ---
+    
+    // Calculate Exner function Pi = (P / P_ref)^(Rd/Cp)
+    // Rd/Cp approx 0.286
+    float Pi = pow((p / p0), 0.286); 
+    
+    // Temperature from potential temperature (T = theta * Pi)
+    float temp = theta * Pi; 
+    float temp_celsius = temp - 273.15; // Convert K to C
+
+    // Your new q_s formula (based on the formula in your UpdateTheta kernel):
+    float q_s = 380/p * exp(17.27 * (temp_celsius) / (temp_celsius + 237.3)); 
+    
+    // 1. Write the first 4 values (p, theta, qv, qc) to the first element
+    DebugBuffer[0] = float4(p, theta, qv, qc);
+
+    // 2. Write the 5th value (qs) to the first component of the second element
+    DebugBuffer[1].x = q_s;
 }

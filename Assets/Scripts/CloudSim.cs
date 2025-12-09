@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 public class CloudSim : MonoBehaviour
 {
@@ -13,35 +14,55 @@ public class CloudSim : MonoBehaviour
     private RenderTexture divergenceTex;
     private RenderTexture pressureRead, pressureWrite;
 
+    // GPU Readback buffer for debugging
+    private ComputeBuffer debugBuffer;
+    private float[] debugData = new float[8]; // p, theta, qv, qc
+
     [Header("Atmospheric Settings")]
-    public float p0 = 100000.0f;
+    public float p0 = 100000.0f; // Reference pressure at surface (Pa)
     public float scaleHeight = 8000.0f;
 
     [Header("Init / Bubble Settings")]
     public float theta0 = 300f;
-    public float thetaLapse = 0.003f;
-    public float qv0 = 0.008f;
+    public float thetaLapse = 0.003f; // Background potential temperature lapse rate (K/m)
+    public float qv0 = 0.02f;
+
+    public float gamma = 0.01f;
     public float Hq = 2000f;
     public float domainHeight = 2000f;
+    
+    public float Rd = 287.0f; // Specific gas constant for dry air (J/kg/K)
+
+    public float g = 9.81f;
 
     public Vector3 bubbleCenter = new Vector3(0.5f, 0.1f, 0.5f);
-    public float bubbleRadius = 0.1f;
-    public float bubbleDeltaTheta = 2.0f;
+    public float bubbleRadius = 10.0f;
+    public float bubbleDeltaTheta = 5.0f;
 
     [Header("Settings")]
     public int resolution = 64;
     public float vorticityStrength = 10.0f;
     [Range(0, 20)] public float swirlStrength = 5.0f;
-    [Range(-2, 2)] public float buoyancy = 1.0f;
+    [Range(-2, 2)] public float buoyancy = 10.0f;
     [Range(0, 1)] public float randomness = 0.5f;
 
-    // optional thermodynamic constants (set as needed)
-    public float LatentHeat = 2.5e6f;
-    public float Cp = 1004.0f;
+    // Thermodynamic constants
+    public float LatentHeat = 2.5e6f; // L_v (J/kg)
+    public float Cp = 1004.0f; // Specific heat capacity of air (J/kg/K)
+    
+    [Header("Simulation Stability")]
+    public float simulationDt = 0.005f; // Fixed timestep for simulation (CRITICAL for stability)
+    private float timeAccumulator = 0f;
+
+    [Header("Debugging")]
+    public float debugLogInterval = 1.0f; // Log every 1 second
+    private float debugTimer = 0.0f;
+    public Vector3 debugPoint = new Vector3(0.5f, 0.5f, 0.5f); // Normalized coordinates (0 to 1)
 
     void Start()
     {
         CreateAllTextures();
+        debugBuffer = new ComputeBuffer(2, sizeof(float) * 4); // 1 element of float4 (p, theta, qv, qc)
 
         // Run InitFields
         int kInit = CheckKernel("InitFields");
@@ -51,8 +72,11 @@ public class CloudSim : MonoBehaviour
             compute.SetFloat("thetaLapse", thetaLapse);
             compute.SetFloat("qv0", qv0);
             compute.SetFloat("Hq", Hq);
+            compute.SetFloat("gamma", gamma);
             compute.SetFloat("domainHeight", domainHeight);
             compute.SetInt("resolution", resolution);
+            compute.SetFloat("g", g);
+            compute.SetFloat("Rd", Rd);
 
             compute.SetVector("bubbleCenter", bubbleCenter);
             compute.SetFloat("bubbleRadius", bubbleRadius);
@@ -78,10 +102,33 @@ public class CloudSim : MonoBehaviour
 
     void Update()
     {
+        timeAccumulator += Time.deltaTime;
+
+        // Loop the simulation steps until caught up with real time (Fixed Timestep Loop)
+        while (timeAccumulator >= simulationDt)
+        {
+            SimulateStep();
+            timeAccumulator -= simulationDt;
+        }
+        
+        // --- Debug Logging ---
+        debugTimer += Time.deltaTime;
+        if (debugTimer >= debugLogInterval)
+        {
+            DebugLogValues();
+            debugTimer = 0f;
+        }
+
+        if (cloudMaterial != null) cloudMaterial.SetTexture("_MainTex", qcRead); // Visualize Qc (Cloud Water)
+        cloudMaterial.SetFloat("_QcMultiplier", 50f); 
+    }
+    
+    void SimulateStep()
+    {
         int groups = Mathf.CeilToInt(resolution / 8f);
 
-        // common floats
-        compute.SetFloat("dt", Time.deltaTime);
+        // Common floats
+        compute.SetFloat("dt", simulationDt); // Use the FIXED timestep
         compute.SetInt("resolution", resolution);
         compute.SetFloat("SwirlStrength", swirlStrength);
         compute.SetFloat("Buoyancy", buoyancy);
@@ -94,11 +141,19 @@ public class CloudSim : MonoBehaviour
         compute.SetFloat("p0", p0);
         compute.SetFloat("scaleHeight", scaleHeight);
         compute.SetFloat("domainHeight", domainHeight);
+        compute.SetFloat("g", g);
+        compute.SetFloat("gamma", gamma);
+        compute.SetFloat("Rd", Rd);
+
 
         // --- AddForces (in-place RW textures)
         int kForce = CheckKernel("AddForces");
         if (kForce >= 0)
         {
+            // Note: AddForces operates on the READ textures (which become WRITE textures for this step)
+            compute.SetFloat("thetaLapse", thetaLapse); // Added for ambient theta calculation
+            compute.SetFloat("qv0", qv0); // Added for ambient qv calculation
+            
             compute.SetTexture(kForce, "WriteVelocity", velocityRead);
             compute.SetTexture(kForce, "WriteDensity", densityRead);
             compute.SetTexture(kForce, "WriteTheta", thetaRead);
@@ -156,12 +211,13 @@ public class CloudSim : MonoBehaviour
         Swap(ref thetaRead, ref thetaWrite);
         Swap(ref qvRead, ref qvWrite);
         Swap(ref qcRead, ref qcWrite);
+        Swap(ref densityRead, ref densityWrite); // Density swap moved here
 
-
-
+        // --- UpdateTheta (Condensation/Evaporation/Latent Heat)
         int kUpdateTheta = CheckKernel("UpdateTheta");
         if (kUpdateTheta >= 0)
         {
+            // Note: Operates in-place on the new READ textures (thetaRead, qvRead, qcRead)
             compute.SetTexture(kUpdateTheta, "WriteTheta", thetaRead);
             compute.SetTexture(kUpdateTheta, "WriteQv", qvRead);
             compute.SetTexture(kUpdateTheta, "WriteQc", qcRead);
@@ -182,7 +238,7 @@ public class CloudSim : MonoBehaviour
         int kJacobi = CheckKernel("Jacobi");
         if (kJacobi >= 0)
         {
-            for (int i = 0; i < 20; i++)
+            for (int i = 0; i < 40; i++)
             {
                 compute.SetTexture(kJacobi, "ReadPressure", pressureRead);
                 compute.SetTexture(kJacobi, "WritePressure", pressureWrite);
@@ -209,11 +265,46 @@ public class CloudSim : MonoBehaviour
             compute.Dispatch(kBound, groups, groups, groups);
         }
 
-        Swap(ref densityRead, ref densityWrite);
         Swap(ref velocityRead, ref velocityWrite);
-
-        if (cloudMaterial != null) cloudMaterial.SetTexture("_MainTex", qvRead );
+        // Density swap moved after Advect
     }
+
+    // Inside CloudSim.cs (DebugLogValues() function)
+void DebugLogValues()
+{
+    int kDebug = CheckKernel("DebugReadback");
+    if (kDebug < 0) return;
+    
+    // Pass the normalized debug point to the shader
+    compute.SetVector("DebugCoord", debugPoint); 
+    compute.SetFloat("p0", p0);
+    compute.SetFloat("scaleHeight", scaleHeight);
+    compute.SetFloat("domainHeight", domainHeight);
+
+    // 1. Dispatch Kernel
+    compute.SetBuffer(kDebug, "DebugBuffer", debugBuffer);
+    compute.SetTexture(kDebug, "ReadTheta", thetaRead);
+    compute.SetTexture(kDebug, "ReadQv", qvRead);
+    compute.SetTexture(kDebug, "ReadQc", qcRead);
+    compute.Dispatch(kDebug, 1, 1, 1); // Dispatch only 1 thread
+
+    // 2. Read back data to CPU
+    debugBuffer.GetData(debugData);
+
+    // 3. Log values
+    float p = debugData[0];
+    float theta = debugData[1];
+    float qv = debugData[2];
+    float qc = debugData[3];
+    float qs = debugData[4]; // <-- NEW: q_s is stored at index 4 (the start of the second float4 element)
+    
+    // Calculate height for context
+    float heightMeters = debugPoint.y * domainHeight;
+
+    Debug.Log($"--- DEBUG Log @ {Time.time:F2}s ---");
+    Debug.Log($"Sample Point (Normalized Y): {debugPoint.y:F2} | Height: {heightMeters:F2} m");
+    Debug.Log($"P: {p/1000.0:F2} kPa | $\\theta$: {theta:F2} K | $q_v$: {qv:F4} | $q_c$: {qc:F4} | $q_s$: {qs:F4}");
+}
 
     // Helper / texture init
     void CreateAllTextures()
@@ -222,27 +313,32 @@ public class CloudSim : MonoBehaviour
         InitializeTexture(ref velocityWrite);
         InitializeTexture(ref densityRead);
         InitializeTexture(ref densityWrite);
-        InitializeTexture(ref divergenceTex);
-        InitializeTexture(ref pressureRead);
-        InitializeTexture(ref pressureWrite);
-        InitializeTexture(ref thetaRead);
-        InitializeTexture(ref thetaWrite);
-        InitializeTexture(ref qvRead);
-        InitializeTexture(ref qvWrite);
-        InitializeTexture(ref qcRead);
-        InitializeTexture(ref qcWrite);
+        InitializeTexture(ref divergenceTex, RenderTextureFormat.RFloat); // Divergence only needs 1 channel
+        InitializeTexture(ref pressureRead, RenderTextureFormat.RFloat); // Pressure only needs 1 channel
+        InitializeTexture(ref pressureWrite, RenderTextureFormat.RFloat); // Pressure only needs 1 channel
+        InitializeTexture(ref thetaRead, RenderTextureFormat.RFloat);
+        InitializeTexture(ref thetaWrite, RenderTextureFormat.RFloat);
+        InitializeTexture(ref qvRead, RenderTextureFormat.RFloat);
+        InitializeTexture(ref qvWrite, RenderTextureFormat.RFloat);
+        InitializeTexture(ref qcRead, RenderTextureFormat.RFloat);
+        InitializeTexture(ref qcWrite, RenderTextureFormat.RFloat);
 
-        // zero fill small RTs if you want explicit initialization (optional)
-        // Graphics.Blit(... ) calls if needed
+        // NOTE: Changed texture formats for single-channel tracers (theta, qv, qc, div, pressure)
     }
 
-    void InitializeTexture(ref RenderTexture tex)
+    void InitializeTexture(ref RenderTexture tex, RenderTextureFormat format = RenderTextureFormat.ARGBFloat)
     {
+        // Release existing texture if replacing (important in edit mode)
+        if (tex != null)
+        {
+            tex.Release();
+        }
+
         tex = new RenderTexture(resolution, resolution, 0);
         tex.volumeDepth = resolution;
         tex.dimension = UnityEngine.Rendering.TextureDimension.Tex3D;
         tex.enableRandomWrite = true;
-        tex.format = RenderTextureFormat.ARGBFloat;
+        tex.format = format; // Use provided format
         tex.wrapMode = TextureWrapMode.Clamp;
         tex.Create();
     }
@@ -270,6 +366,14 @@ public class CloudSim : MonoBehaviour
         {
             Debug.LogError($"Exception finding kernel '{name}': {ex.Message}");
             return -1;
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (debugBuffer != null)
+        {
+            debugBuffer.Release();
         }
     }
 }

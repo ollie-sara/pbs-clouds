@@ -162,9 +162,9 @@ public class Fluid : MonoBehaviour
         Dispatch(_kernelDivergence);
 
         // 4. Pressure
-        compute.SetTexture(_kernelPressure, "DivergenceRead", _divergence);
+        compute.SetTexture(_kernelPressure, "DivergenceRead", _divergence); 
         ClearBuffer(_pressure); 
-        ClearBuffer(_pressurePrev);
+        ClearBuffer(_pressurePrev); 
 
         for (int i = 0; i < pressureIterations; i++)
         {

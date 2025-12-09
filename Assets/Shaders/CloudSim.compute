@@ -1,17 +1,79 @@
-// --- KERNEL 1: ADVECT DENSITY ---
-#pragma kernel Advect
+// CloudSim.compute (fixed)
+// Globals, single declarations only
 
-// Textures
+#pragma kernel InitFields
+#pragma kernel Advect
+#pragma kernel AdvectVelocity
+#pragma kernel AddForces
+#pragma kernel UpdateTheta
+#pragma kernel Divergence
+#pragma kernel Jacobi
+#pragma kernel SubtractGradient
+#pragma kernel EnforceBoundaries
+#pragma kernel Vorticity
+
+
+// --- GLOBAL TEXTURES ---
+// Initialization outputs
+RWTexture3D<float> Theta;          // InitFields writes
+RWTexture3D<float> Qv;
+RWTexture3D<float> Qc;
+RWTexture3D<float4> Velocity;      // init output (use same name in C# binding)
+
+// Advect / Solver usage (consistent names for Read/Write pairs)
 Texture3D<float4> ReadVelocity;
 Texture3D<float4> ReadDensity;
 RWTexture3D<float4> WriteVelocity;
 RWTexture3D<float4> WriteDensity;
 
-float dt;
-float resolution;
+Texture3D<float> ReadTheta;
+Texture3D<float> ReadQv;
+Texture3D<float> ReadQc;
+RWTexture3D<float> WriteTheta;
+RWTexture3D<float> WriteQv;
+RWTexture3D<float> WriteQc;
 
-// FIX 1: Explicitly define the SamplerState inline.
-// Without this, the sampler is null and returns 0!
+// Pressure / divergence
+RWTexture3D<float4> WriteDivergence;
+Texture3D<float4> ReadDivergence;
+
+Texture3D<float4> ReadPressure;
+RWTexture3D<float4> WritePressure;
+
+// Boundaries
+RWTexture3D<float4> BoundaryVelocity;
+RWTexture3D<float4> BoundaryDensity;
+
+// --- GLOBAL UNIFORMS ---
+int resolution;
+float dt;
+
+float theta0;
+float thetaLapse;
+float qv0;
+float Hq;
+float domainHeight;
+
+float3 bubbleCenter;
+float  bubbleRadius;
+float  bubbleDeltaTheta;
+
+
+float p0;
+float scaleHeight;
+
+float LatentHeat;
+float Cp;
+
+float SwirlStrength;
+float Buoyancy;
+float Time;
+float3 SourcePos;
+float SourceRadius;
+
+float VorticityStrength;
+
+// Sampler
 SamplerState _LinearClamp
 {
     Filter = MIN_MAG_MIP_LINEAR;
@@ -20,89 +82,169 @@ SamplerState _LinearClamp
     AddressW = Clamp;
 };
 
-[numthreads(8, 8, 8)]
-void Advect(uint3 id : SV_DispatchThreadID)
+////////////////////////////////////////////////////////////////////////////////////
+// KERNELS
+////////////////////////////////////////////////////////////////////////////////////
+
+[numthreads(8,8,8)]
+void InitFields(uint3 id : SV_DispatchThreadID)
 {
-    float3 uvw = (id + 0.5) / resolution;
-    
-    // 1. Sample Velocity
-    float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
 
-    // 2. Backtrace
-    float3 oldPos = uvw - (velocity * dt);
+   float3 uvw = (float3(id) + 0.5) / (float)resolution;
 
-    // 3. Move Density
-    float4 newDensity = ReadDensity.SampleLevel(_LinearClamp, oldPos, 0);
-    
-    // FIX: Change 0.995 to 1.0 to Stop Evaporation!
-    WriteDensity[id] = newDensity;
+    float z = uvw.y * domainHeight;
+
+    float theta = theta0 + thetaLapse * z;
+
+    float d = distance(uvw, bubbleCenter); // note: we still need bubbleCenter & bubble params - declare if present in your original shader
+    // If your original declared bubbleCenter etc. at top, keep them. (If not, remove these lines.)
+    // For minimal changes, ensure bubbleCenter, bubbleRadius, bubbleDeltaTheta are declared globally if used.
+
+    // Use safe defaults if bubble variables are not declared:
+    // (If you need the bubble variables, add them to globals: float3 bubbleCenter; float bubbleRadius; float bubbleDeltaTheta;)
+    #ifdef bubblePresent
+    if (d < bubbleRadius)
+    {
+        
+        theta += bubbleDeltaTheta ;
+    }
+    #endif
+
+    float qv = qv0 * exp(-z / Hq);
+    float qc = 0.0;
+    float4 vel = float4(0.0, 0.0, 0.0, 0.0);
+
+    Theta[id] = theta;
+    Qv[id] = qv;
+    Qc[id] = qc;
+    Velocity[id] = vel;
 }
 
-// --- KERNEL 2: ADVECT VELOCITY ---
-#pragma kernel AdvectVelocity
+[numthreads(8,8,8)]
+void Advect(uint3 id : SV_DispatchThreadID)
+{
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
 
-[numthreads(8, 8, 8)]
+    float3 uvw = (id + 0.5) / (float)resolution;
+    float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
+
+    float3 oldPos = uvw - (velocity * dt);
+    oldPos = clamp(oldPos, 0.0, 1.0);
+
+    float4 newDensity = ReadDensity.SampleLevel(_LinearClamp, oldPos, 0);
+    WriteDensity[id] = newDensity;
+
+    float newTheta = ReadTheta.SampleLevel(_LinearClamp, oldPos, 0);
+    float newQv    = ReadQv.SampleLevel(_LinearClamp, oldPos, 0);
+    float newQc    = ReadQc.SampleLevel(_LinearClamp, oldPos, 0);
+
+    WriteTheta[id] = newTheta;
+    WriteQv[id]    = newQv;
+    WriteQc[id]    = newQc;
+}
+
+[numthreads(8,8,8)]
 void AdvectVelocity(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= resolution || id.y >= resolution || id.z >= resolution) return;
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
 
-    float3 uvw = (id + 0.5) / resolution;
-
+    float3 uvw = (id + 0.5) / (float)resolution;
     float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
-    
-    // FIX 2: REMOVED "(1.0 / resolution)" here too.
     float3 oldPos = uvw - (velocity * dt);
 
     float4 newVelocity = ReadVelocity.SampleLevel(_LinearClamp, oldPos, 0);
-    
-    WriteVelocity[id] = newVelocity * 0.995; 
+    WriteVelocity[id] = newVelocity * 0.995;
 }
-
-// --- KERNEL 3: ADD FORCES ---
-#pragma kernel AddForces
-
-float SwirlStrength;
-float Buoyancy;
-float Time;
-float3 SourcePos;
-float SourceRadius;
 
 [numthreads(8,8,8)]
 void AddForces (uint3 id : SV_DispatchThreadID)
 {
-    float3 uvw = (id + 0.5) / resolution;
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
 
-    // 1. DENSITY SOURCE
+    float3 uvw = (id + 0.5) / (float)resolution;
     float dist = distance(uvw, SourcePos);
+
     if (dist < SourceRadius)
     {
         float4 currentDensity = WriteDensity[id];
-        WriteDensity[id] = saturate(currentDensity + float4(1,1,1,1) * dt * 2.0); 
+        WriteDensity[id] = saturate(currentDensity + float4(1,1,1,1) * dt * 2.0);
     }
 
-    // 2. VELOCITY FORCES
+    float theta = WriteTheta[id];
+    float q_c   = WriteQc[id];
+    float q_v   = WriteQv[id];
+
     float3 currentVel = WriteVelocity[id].xyz;
-    
     float3 center = float3(0.5, 0.5, 0.5);
     float3 diff = uvw - center;
     float3 swirlDir = cross(diff, float3(0, 1, 0));
-    
+
     float density = WriteDensity[id].r;
-    float3 buoyancyForce = float3(0, Buoyancy, 0) * density;
+
+    float theta0_local = theta0;
+    float B = Buoyancy * ((theta / theta0_local) * (1.0 + 0.61 * q_v) - q_c);
+    float3 buoyancyForce = float3(0, B, 0);
     float3 swirlForce = swirlDir * SwirlStrength * density;
 
-    WriteVelocity[id] = float4(currentVel + (buoyancyForce + swirlForce) * dt, 0);
+    WriteVelocity[id] = float4(currentVel + (buoyancyForce) * dt, 0);
 }
 
-// --- KERNEL 4: DIVERGENCE ---
-#pragma kernel Divergence
 
-Texture3D<float4> ReadDivergence;
-RWTexture3D<float4> WriteDivergence;
+
+[numthreads(8,8,8)]
+void UpdateTheta(uint3 id : SV_DispatchThreadID)
+{
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
+    float3 uvw = (id + 0.5) / (float)resolution;
+    float heightMeters = uvw.y * domainHeight;
+    float p = p0 * exp(-heightMeters / scaleHeight);
+
+    float RdOverCp = 0.286;
+    float Pi = pow(p / p0, RdOverCp);
+
+    float theta = WriteTheta[id];
+    float qv    = WriteQv[id];
+    float qc    = WriteQc[id];
+
+    float T = theta * Pi;
+    float q_s = (380.16 / p) * exp((17.67 * T) / (T + 243.5));
+
+    float deltaC = 0.0;
+    if (qv > q_s)
+    {
+        float cond = qv - q_s;
+        qv -= cond;
+        qc += cond;
+        deltaC = cond;
+    }
+    else if (qv < q_s )
+    {
+        float evap = min(qc, q_s - qv);
+        qv += evap;
+        qc -= evap;
+        deltaC = -evap;
+    }
+
+    theta += (LatentHeat / (Cp * Pi)) * deltaC;
+
+    WriteTheta[id] = theta;
+    WriteQv[id] = qv;
+    WriteQc[id] = qc;
+}
 
 [numthreads(8,8,8)]
 void Divergence(uint3 id : SV_DispatchThreadID)
 {
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
     int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
@@ -121,15 +263,12 @@ void Divergence(uint3 id : SV_DispatchThreadID)
     WriteDivergence[id] = float4(div, 0, 0, 0);
 }
 
-// --- KERNEL 5: JACOBI ---
-#pragma kernel Jacobi
-
-Texture3D<float4> ReadPressure;
-RWTexture3D<float4> WritePressure;
-
 [numthreads(8,8,8)]
 void Jacobi(uint3 id : SV_DispatchThreadID)
 {
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
     int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
@@ -149,12 +288,12 @@ void Jacobi(uint3 id : SV_DispatchThreadID)
     WritePressure[id] = float4(newPressure, 0, 0, 0);
 }
 
-// --- KERNEL 6: SUBTRACT GRADIENT ---
-#pragma kernel SubtractGradient
-
 [numthreads(8,8,8)]
 void SubtractGradient(uint3 id : SV_DispatchThreadID)
 {
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
     int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
@@ -176,47 +315,33 @@ void SubtractGradient(uint3 id : SV_DispatchThreadID)
     WriteVelocity[id] = float4(newVelocity, 0);
 }
 
-#pragma kernel EnforceBoundaries
-
-RWTexture3D<float4> BoundaryVelocity;
-RWTexture3D<float4> BoundaryDensity;
-
 [numthreads(8,8,8)]
 void EnforceBoundaries (uint3 id : SV_DispatchThreadID)
 {
-    int res = (int)resolution;
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
     float3 vel = BoundaryVelocity[id].xyz;
-    
-    // 1. SOLID WALLS (Velocity Constraints)
-    // If we touch ANY wall, we kill the velocity completely.
-    // This creates a "No-Slip" boundary (sticky walls), which is very stable.
+
     bool touchingWall = (id.x <= 0 || id.x >= res - 1 || 
                          id.y <= 0 || id.y >= res - 1 || 
                          id.z <= 0 || id.z >= res - 1);
-                         
+
     if (touchingWall)
     {
         vel = float3(0,0,0);
     }
-    
-    // Write back the constrained velocity
+
     BoundaryVelocity[id] = float4(vel, 0);
-
-    // 2. IMPORTANT: DENSITY DELETION REMOVED
-    // We deleted the code that sets BoundaryDensity to 0.
-    // Now, when density hits the wall, it has nowhere to go (velocity is 0),
-    // so it will pile up and accumulate, filling the box.
+    // BoundaryDensity left unchanged on purpose (as in your text)
 }
-
-#pragma kernel Vorticity
-
-float VorticityStrength; // Try 10.0
 
 [numthreads(8,8,8)]
 void Vorticity(uint3 id : SV_DispatchThreadID)
 {
-    // 1. Calculate Vorticity (Curl)
-    // We need neighbors to find how much the velocity is spinning
+    int res = resolution;
+    if (id.x >= res || id.y >= res || id.z >= res) return;
+
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
     int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
@@ -231,19 +356,12 @@ void Vorticity(uint3 id : SV_DispatchThreadID)
     float3 vB = WriteVelocity[back].xyz;
     float3 vF = WriteVelocity[front].xyz;
 
-    // Curl calculation
     float3 curl = float3(
         (vU.z - vD.z) - (vF.y - vB.y),
         (vF.x - vB.x) - (vR.z - vL.z),
         (vR.y - vL.y) - (vU.x - vD.x)
     ) * 0.5;
 
-    // 2. Apply Force in direction of curl
-    // This simplifies the paper's "gradient of curl magnitude" for speed, 
-    // which is often enough for games.
-    
-    // Normalize and scale
     float3 force = curl * VorticityStrength * dt;
-    
     WriteVelocity[id] = float4(WriteVelocity[id].xyz + force, 0);
 }

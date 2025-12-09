@@ -417,11 +417,23 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CloudSim
   compute: {fileID: 7200000, guid: 5ec69a2426a656643be75c5fa5b30d1b, type: 3}
   cloudMaterial: {fileID: 2100000, guid: fc75567e71ae0574cbba77d9162a12d0, type: 2}
-  resolution: 32
+  p0: 100000
+  scaleHeight: 8000
+  theta0: 300
+  thetaLapse: 0.003
+  qv0: 0.1
+  Hq: 2000
+  domainHeight: 2000
+  bubbleCenter: {x: 0.5, y: 0.1, z: 0.5}
+  bubbleRadius: 10
+  bubbleDeltaTheta: 2
+  resolution: 64
   vorticityStrength: 0
   swirlStrength: 20
   buoyancy: 2
   randomness: 0.5
+  LatentHeat: 2500000
+  Cp: 1004
 --- !u!65 &423078624
 BoxCollider:
   m_ObjectHideFlags: 0

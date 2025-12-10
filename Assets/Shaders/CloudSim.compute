@@ -99,7 +99,7 @@ SamplerState _LinearClamp
 void InitFields(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 uvw = (float3(id) + 0.5) / (float)resolution;
     float z_norm = uvw.y; // Normalized height [0, 1]
@@ -111,7 +111,7 @@ void InitFields(uint3 id : SV_DispatchThreadID)
 
     // 2. Initial Water Vapor Profile (qv), given as initial condition
     float qv = qv0 - pow(10, -4) * z_m; 
-    
+
     float qc = 0.0;
     float4 vel = float4(0.0, 0.0, 0.0, 0.0);
 
@@ -133,7 +133,7 @@ void InitFields(uint3 id : SV_DispatchThreadID)
 void Advect(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
     float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
@@ -157,7 +157,7 @@ void Advect(uint3 id : SV_DispatchThreadID)
 void AdvectVelocity(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
     float3 velocity = ReadVelocity.SampleLevel(_LinearClamp, uvw, 0).xyz;
@@ -172,7 +172,7 @@ void AdvectVelocity(uint3 id : SV_DispatchThreadID)
 void AddForces (uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
     float z_m = uvw.y * domainHeight;
@@ -223,7 +223,7 @@ void AddForces (uint3 id : SV_DispatchThreadID)
 void UpdateTheta(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 uvw = (id + 0.5) / (float)resolution;
     float z_m = uvw.y * domainHeight;
@@ -234,11 +234,11 @@ void UpdateTheta(uint3 id : SV_DispatchThreadID)
 
 
     // calculate pressure at height
-    float p = p0 * (1 - pow( (z_m * gamma/theta0) , (g/(Rd*gamma) ) ) ); 
+    float p = p0 * (1 - pow( abs(z_m * gamma/theta0) , (g/(Rd*gamma) ) ) ); 
      
     // Calculate Pi = (P / P_ref)^(Rd/Cp)
     // Rd/Cp approx 0.286
-    float Pi = pow((p / p0), 0.286); 
+    float Pi = pow(abs(p / p0), 0.286); 
     
     // Temperature from potential temperature (T = theta * Pi)
     float temp = theta * Pi; 
@@ -259,10 +259,14 @@ void UpdateTheta(uint3 id : SV_DispatchThreadID)
 
     float deltaC = 0.0;
     
+    // RELAXATION FACTOR to prevent flickering/oscillation
+    // Instead of forcing instant equilibrium (qv = qs), we move 50% of the way there per step.
+    float relaxation = 0.5; 
+
     if (qv > q_s)
     {
         // Condensation
-        float condensation = qv - q_s;
+        float condensation = (qv - q_s) * relaxation;
         qv -= condensation;
         qc += condensation;
         deltaC = condensation;
@@ -271,14 +275,14 @@ void UpdateTheta(uint3 id : SV_DispatchThreadID)
     {
         // Evaporation
         float available_evap = q_s - qv;
-        float evap = min(qc, available_evap); 
+        float evap = min(qc, available_evap * relaxation); 
         qv += evap;
         qc -= evap;
         deltaC = -evap;
     }
 
     // --- 4. Latent Heat Release/Consumption ---
-    float Pi_current = pow((p / p0), 0.286);
+    float Pi_current = pow(abs(p / p0), 0.286);
     
     // New Safety Clamp: Prevent Delta Theta from being too large in one step.
     // 100K is a huge change, but safer than 1800K. Adjust this if simulation still explodes.
@@ -304,7 +308,7 @@ void UpdateTheta(uint3 id : SV_DispatchThreadID)
 void Divergence(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
@@ -328,7 +332,7 @@ void Divergence(uint3 id : SV_DispatchThreadID)
 void Jacobi(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
@@ -353,7 +357,7 @@ void Jacobi(uint3 id : SV_DispatchThreadID)
 void SubtractGradient(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
@@ -380,13 +384,13 @@ void SubtractGradient(uint3 id : SV_DispatchThreadID)
 void EnforceBoundaries (uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     float3 vel = BoundaryVelocity[id].xyz;
 
-    bool touchingWall = (id.x <= 0 || id.x >= res - 1 || 
-                         id.y <= 0 || id.y >= res - 1 || 
-                         id.z <= 0 || id.z >= res - 1);
+    bool touchingWall = (id.x == 0 || id.x >= (uint)(res - 1) || 
+                         id.y == 0 || id.y >= (uint)(res - 1) || 
+                         id.z == 0 || id.z >= (uint)(res - 1));
 
     if (touchingWall)
     {
@@ -402,7 +406,7 @@ void EnforceBoundaries (uint3 id : SV_DispatchThreadID)
 void Vorticity(uint3 id : SV_DispatchThreadID)
 {
     int res = resolution;
-    if (id.x >= res || id.y >= res || id.z >= res) return;
+    if (id.x >= (uint)res || id.y >= (uint)res || id.z >= (uint)res) return;
 
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
     int3 right  = int3(min(resolution-1, (int)id.x + 1), id.y, id.z);
@@ -441,13 +445,13 @@ void DebugReadback(uint3 id : SV_DispatchThreadID)
 
     // --- 1. Calculate Pressure (P) using your new formula ---
     // Note: Assumes gamma, theta0, g, and Rd are correctly passed as uniforms from C#
-    float p = p0 * (1 - pow( (z_m * gamma / theta0) , (g / (Rd * gamma) ) ) ); 
+    float p = p0 * (1 - pow( abs(z_m * gamma / theta0) , (g / (Rd * gamma) ) ) ); 
 
     // --- 2. Saturation Mixing Ratio (q_s) Calculation using your new formula ---
     
     // Calculate Exner function Pi = (P / P_ref)^(Rd/Cp)
     // Rd/Cp approx 0.286
-    float Pi = pow((p / p0), 0.286); 
+    float Pi = pow(abs(p / p0), 0.286); 
     
     // Temperature from potential temperature (T = theta * Pi)
     float temp = theta * Pi; 

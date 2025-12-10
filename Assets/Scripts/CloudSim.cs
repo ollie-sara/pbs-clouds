@@ -326,6 +326,8 @@ void DebugLogValues()
         // NOTE: Changed texture formats for single-channel tracers (theta, qv, qc, div, pressure)
     }
 
+    public RenderTexture DensityTexture => qcRead; // Expose Density Texture
+
     void InitializeTexture(ref RenderTexture tex, RenderTextureFormat format = RenderTextureFormat.ARGBFloat)
     {
         // Release existing texture if replacing (important in edit mode)

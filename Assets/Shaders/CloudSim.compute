@@ -46,6 +46,7 @@ RWTexture3D<float4> BoundaryDensity;
 
 // Debug Buffer (for GPU->CPU readback)
 RWStructuredBuffer<float4> DebugBuffer; 
+Texture3D<float> ObstacleMap;
 
 // --- GLOBAL UNIFORMS ---
 int resolution;
@@ -392,9 +393,10 @@ void EnforceBoundaries (uint3 id : SV_DispatchThreadID)
                          id.y == 0 || id.y >= (uint)(res - 1) || 
                          id.z == 0 || id.z >= (uint)(res - 1));
 
-    if (touchingWall)
+    // Standard Walls
+    float obstacleVal = ObstacleMap[id];
+    if (touchingWall || obstacleVal > 0.5)
     {
-        // No-slip boundary: velocity = 0
         vel = float3(0,0,0);
     }
 

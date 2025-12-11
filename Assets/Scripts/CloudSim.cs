@@ -4,8 +4,6 @@ using UnityEngine.Rendering;
 public class CloudSim : MonoBehaviour
 {
     public ComputeShader compute;
-    public Material cloudMaterial;
-
     private RenderTexture velocityRead, velocityWrite;
     private RenderTexture thetaRead, thetaWrite;
     private RenderTexture qvRead, qvWrite;
@@ -59,9 +57,14 @@ public class CloudSim : MonoBehaviour
     private float debugTimer = 0.0f;
     public Vector3 debugPoint = new Vector3(0.5f, 0.5f, 0.5f); // Normalized coordinates (0 to 1)
 
+    // --- OBSTACLES ---
+    public LayerMask obstacleLayer; // Layer for static mesh obstacles
+    private Texture3D obstacleMap;
+
     void Start()
     {
         CreateAllTextures();
+        BakeObstacles(); // Bake static meshes
         debugBuffer = new ComputeBuffer(2, sizeof(float) * 4); // 1 element of float4 (p, theta, qv, qc)
 
         // Run InitFields
@@ -118,9 +121,6 @@ public class CloudSim : MonoBehaviour
             DebugLogValues();
             debugTimer = 0f;
         }
-
-        if (cloudMaterial != null) cloudMaterial.SetTexture("_MainTex", qcRead); // Visualize Qc (Cloud Water)
-        cloudMaterial.SetFloat("_QcMultiplier", 50f); 
     }
     
     void SimulateStep()
@@ -371,11 +371,52 @@ void DebugLogValues()
         }
     }
 
+    void BakeObstacles()
+    {
+        if (obstacleMap != null) Destroy(obstacleMap);
+        obstacleMap = new Texture3D(resolution, resolution, resolution, TextureFormat.RHalf, false);
+        obstacleMap.wrapMode = TextureWrapMode.Clamp;
+        obstacleMap.filterMode = FilterMode.Point; // We want hard boundaries
+        
+        Color[] colors = new Color[resolution * resolution * resolution];
+        
+        Vector3 containerSize = transform.lossyScale;
+        Vector3 containerMin = transform.position - containerSize * 0.5f;
+        Vector3 voxelSize = new Vector3(containerSize.x / resolution, containerSize.y / resolution, containerSize.z / resolution);
+        // Radius: slightly larger than half-voxel to ensure coverage, but not too large to bleed
+        float checkRadius = Mathf.Min(voxelSize.x, Mathf.Min(voxelSize.y, voxelSize.z)) * 0.55f;
+        for (int z = 0; z < resolution; z++)
+        {
+            for (int y = 0; y < resolution; y++)
+            {
+                for (int x = 0; x < resolution; x++)
+                {
+                    // Center of voxel
+                    Vector3 localPos = new Vector3((x + 0.5f) * voxelSize.x, (y + 0.5f) * voxelSize.y, (z + 0.5f) * voxelSize.z);
+                    Vector3 worldPos = containerMin + localPos;
+
+                    bool hit = Physics.CheckSphere(worldPos, checkRadius, obstacleLayer);
+                    
+                    int idx = x + y * resolution + z * resolution * resolution;
+                    // White = Obstacle, Black = Empty
+                    colors[idx] = hit ? new Color(1, 0, 0, 0) : new Color(0, 0, 0, 0); 
+                }
+            }
+        }
+        
+        obstacleMap.SetPixels(colors);
+        obstacleMap.Apply();
+        
+        // Pass to Compute
+        int kBound = CheckKernel("EnforceBoundaries");
+        if (kBound >= 0)
+        {
+            compute.SetTexture(kBound, "ObstacleMap", obstacleMap);
+        }
+    }
+
     void OnDestroy()
     {
-        if (debugBuffer != null)
-        {
-            debugBuffer.Release();
-        }
+        if (debugBuffer != null) debugBuffer.Release();
     }
 }

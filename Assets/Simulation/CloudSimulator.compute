@@ -1,0 +1,297 @@
+
+// Uniform Variables
+float4 Resolution;
+float Dt;
+float Dx;
+float ReferencePotentialTemperature; // Between 15 and 30 C
+float VorticityStrength;
+float BuoyancyScale;
+
+// Constants
+const float c_p = 1005.0; // Heat capacity of air
+const float R_d = 287.05; // Specific gas constant for dry air
+const float L = 2260000; // Latent heat of vaporization
+const float g = 9.81; // Gravitational acceleration
+const float p_0 = 101325; // Reference pressure
+
+
+///////////////////////////////////////////////
+/// Declarations                            ///
+///////////////////////////////////////////////
+
+// Main Parameters
+Texture3D<float> R_Theta; // Temperature
+Texture3D<float> R_Qv;    // Water Vapor
+Texture3D<float> R_Qc;    // Cloud Water
+Texture3D<float3> R_U;    // Velocity
+Texture3D<float> R_p;     // Pressure
+
+// Kernels and Intermediary Values
+#pragma kernel AdvectTemperature
+RWTexture3D<float> RW_ThetaAdvected;
+
+#pragma kernel AdvectMixingRatios
+RWTexture3D<float> RW_QvAdvected;
+RWTexture3D<float> RW_QcAdvected;
+
+#pragma kernel AdvectVelocity
+RWTexture3D<float3> RW_UAdvected;
+
+#pragma kernel ComputeVorticity
+RWTexture3D<float3> RW_Vorticity;
+
+#pragma kernel ComputeBuoyancy
+RWTexture3D<float> RW_Buoyancy;
+
+#pragma kernel Accelerate
+Texture3D<float3> R_UAdvected;
+Texture3D<float> R_Buoyancy;
+Texture3D<float3> R_Vorticity;
+RWTexture3D<float3> RW_U;
+
+#pragma kernel UpdateMixingRatios
+Texture3D<float> R_QvAdvected;  
+Texture3D<float> R_QcAdvected;
+RWTexture3D<float> RW_Qv;
+RWTexture3D<float> RW_Qc;
+
+#pragma kernel UpdateTemperature
+Texture3D<float> R_ThetaAdvected;
+RWTexture3D<float> RW_Theta;
+
+#pragma kernel ComputeDivergence
+RWTexture3D<float> RW_Divergence;
+
+#pragma kernel SolvePressure
+Texture3D<float> R_Divergence;
+RWTexture3D<float> RW_p;
+
+#pragma kernel AddPressureToVelocity
+
+SamplerState _LinearClamp;
+
+///////////////////////////////////////////////
+/// Kernels                                 ///
+///////////////////////////////////////////////
+
+// Advection Kernels
+
+[numthreads(8,8,8)]
+void AdvectTemperature(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float3 pos = float3(id.x + 0.5, id.y + 0.5, id.z + 0.5) / Resolution.xyz;
+    float velocity = R_U.SampleLevel(_LinearClamp, pos, 0).xyz;
+    float oldPos = pos - velocity * Dt;
+    float newT = R_Theta.SampleLevel(_LinearClamp, oldPos, 0);
+
+    RW_ThetaAdvected[id] = newT;
+}
+
+
+[numthreads(8,8,8)]
+void AdvectMixingRatios(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float3 pos = float3(id.x + 0.5, id.y + 0.5, id.z + 0.5) / Resolution.xyz;
+    float velocity = R_U.SampleLevel(_LinearClamp, pos, 0).xyz;
+    float oldPos = pos - velocity * Dt;
+    float newQv = R_Qv.SampleLevel(_LinearClamp, oldPos, 0);
+    float newQc = R_Qc.SampleLevel(_LinearClamp, oldPos, 0);
+    
+    RW_QvAdvected[id] = newQv;
+    RW_QcAdvected[id] = newQc;
+}   
+
+[numthreads(8,8,8)]
+void AdvectVelocity(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float3 posU = float3(id.x, id.y + 0.5, id.z + 0.5);
+    float3 velAtU = R_U.SampleLevel(_LinearClamp, posU / Resolution.xyz, 0).xyz;
+    float3 oldPosU = posU - velAtU * Dt * (1.0 / Dx);
+    float newU = R_U.SampleLevel(_LinearClamp, oldPosU / Resolution.xyz, 0).x;
+    
+    float3 posV = float3(id.x + 0.5, id.y, id.z + 0.5);
+    float3 velAtV = R_U.SampleLevel(_LinearClamp, posV / Resolution.xyz, 0).xyz;
+    float3 oldPosV = posV - velAtV * Dt * (1.0 / Dx);
+    float newV = R_U.SampleLevel(_LinearClamp, oldPosV / Resolution.xyz, 0).y;
+    
+    float3 posW = float3(id.x + 0.5, id.y + 0.5, id.z);
+    float3 velAtW = R_U.SampleLevel(_LinearClamp, posW / Resolution.xyz, 0).xyz;
+    float3 oldPosW = posW - velAtW * Dt * (1.0 / Dx);
+    float newW = R_U.SampleLevel(_LinearClamp, oldPosW / Resolution.xyz, 0).z;
+    
+    RW_UAdvected[id] = float3(newU, newV, newW);
+}
+
+
+// Acceleration Kernels
+
+[numthreads(8,8,8)]
+void ComputeVorticity(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
+    int3 right  = int3(min(Resolution.x-1, (int)id.x + 1), id.y, id.z); 
+    int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
+    int3 up     = int3(id.x, min(Resolution.y-1, (int)id.y + 1), id.z);
+    int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
+    int3 front  = int3(id.x, id.y, min(Resolution.z -1, (int)id.z + 1));
+
+    float3 vL = R_U[left];   
+    float3 vR = R_U[right];
+    float3 vD = R_U[down];
+    float3 vU = R_U[up];
+    float3 vB = R_U[back];
+    float3 vF = R_U[front];
+
+    float3 curl = float3(
+        (vU.z - vD.z) - (vF.y - vB.y), // omega_x
+        (vF.x - vB.x) - (vR.z - vL.z), // omega_y
+        (vR.y - vL.y) - (vU.x - vD.x)  // omega_z
+    ) * 0.5;
+
+    RW_Vorticity[id] = curl * VorticityStrength * Dt;
+}
+
+[numthreads(8,8,8)]
+void ComputeBuoyancy(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float theta_v = R_Theta[id] * (1.0 + 0.61 * R_Qv[id]);
+    float q_H = R_Qc[id];
+    float B = g * ((theta_v / ReferencePotentialTemperature) - q_H * BuoyancyScale);
+
+    RW_Buoyancy[id] = B;
+}  
+
+[numthreads(8,8,8)]
+void Accelerate(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float3 velocity = R_UAdvected[id];
+    float3 vorticity = R_Vorticity[id];
+    float buoyancy = R_Buoyancy[id];
+
+    RW_U[id] = velocity + (float3(0, buoyancy, 0) + vorticity) * Dt;
+}
+
+
+// Update Kernels
+
+[numthreads(8,8,8)]
+void UpdateMixingRatios(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float p = R_p[id];
+    float T = R_Theta[id] - 273.15;
+    float q_vs = (380.16 / p) * exp(17.67 * T / (T + 243.5));
+
+    float qv = R_QvAdvected[id];
+    float qc = R_QcAdvected[id];
+    float dQv = min(q_vs - qv, qc);
+
+    RW_Qv[id] = qv + dQv;
+    RW_Qc[id] = qc - dQv;
+}
+
+[numthreads(8,8,8)]
+void UpdateTemperature(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    float ThetaAdvected = R_ThetaAdvected[id];
+
+    float p = R_p[id];
+    float T = R_Theta[id] - 273.15;
+    float q_vs = (380.16 / p) * exp(17.67 * T / (T + 243.5));
+
+    float qv = R_QvAdvected[id];
+    float qc = R_QcAdvected[id];
+    float dQv = min(q_vs - qv, qc);
+
+    float exner = pow(p / p_0, R_d / c_p);
+
+    RW_Theta[id] = ThetaAdvected - dQv * (L / (c_p * exner));
+}
+
+[numthreads(8,8,8)]
+void ComputeDivergence(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
+    int3 right  = int3(min(Resolution.x-1, (int)id.x + 1), id.y, id.z);
+    int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
+    int3 up     = int3(id.x, min(Resolution.y-1, (int)id.y + 1), id.z);
+    int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
+    int3 front  = int3(id.x, id.y, min(Resolution.z-1, (int)id.z + 1));
+
+    float3 vL = R_U[left].xyz;
+    float3 vR = R_U[right].xyz;
+    float3 vD = R_U[down].xyz;
+    float3 vU = R_U[up].xyz;
+    float3 vB = R_U[back].xyz;
+    float3 vF = R_U[front].xyz;
+
+    float div = 0.5 * ((vR.x - vL.x) + (vU.y - vD.y) + (vF.z - vB.z)) / Dx;
+    RW_Divergence[id] = div;
+}
+
+[numthreads(8, 8, 8)]
+void SolvePressure(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x - 1 || id.y >= Resolution.y - 1 || id.z >= Resolution.z - 1 || id.x < 1 || id.y < 1 || id.z < 1) 
+    {
+        RW_p[id] = 0;
+        return;
+    }
+
+    float pL = R_p[id - uint3(1, 0, 0)];
+    float pR = R_p[id + uint3(1, 0, 0)];
+    float pD = R_p[id - uint3(0, 1, 0)];
+    float pU = R_p[id + uint3(0, 1, 0)];
+    float pB = R_p[id - uint3(0, 0, 1)];
+    float pF = R_p[id + uint3(0, 0, 1)];
+
+    float div = R_Divergence[id];
+    float newP = (pL + pR + pD + pU + pB + pF - div * Dx * Dx / Dt) / 6.0;
+    
+    RW_p[id] = newP;
+}
+
+[numthreads(8,8,8)]
+void AddPressureToVelocity(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
+
+    int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
+    int3 right  = int3(min(Resolution.x-1, (int)id.x + 1), id.y, id.z);
+    int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
+    int3 up     = int3(id.x, min(Resolution.y-1, (int)id.y + 1), id.z);
+    int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
+    int3 front  = int3(id.x, id.y, min(Resolution.z-1, (int)id.z + 1));
+
+    float pL = R_p[left];
+    float pR = R_p[right];
+    float pD = R_p[down];
+    float pU = R_p[up];
+    float pB = R_p[back];
+    float pF = R_p[front];
+
+    float3 pressureGradient = float3(
+        (pR - pL) / (2.0 * Dx),
+        (pU - pD) / (2.0 * Dx),
+        (pF - pB) / (2.0 * Dx)
+    );
+
+    RW_U[id] = R_U[id] - pressureGradient * Dt;
+}   

@@ -30,7 +30,7 @@ public class CloudSim : MonoBehaviour
     public float gamma = 0.01f;
     public float Hq = 2000f;
     public float domainHeight = 2000f;
-    
+
     public float Rd = 287.0f; // Specific gas constant for dry air (J/kg/K)
 
     public float g = 9.81f;
@@ -49,7 +49,7 @@ public class CloudSim : MonoBehaviour
     // Thermodynamic constants
     public float LatentHeat = 2.5e6f; // L_v (J/kg)
     public float Cp = 1004.0f; // Specific heat capacity of air (J/kg/K)
-    
+
     [Header("Simulation Stability")]
     public float simulationDt = 0.005f; // Fixed timestep for simulation (CRITICAL for stability)
     private float timeAccumulator = 0f;
@@ -110,7 +110,7 @@ public class CloudSim : MonoBehaviour
             SimulateStep();
             timeAccumulator -= simulationDt;
         }
-        
+
         // --- Debug Logging ---
         debugTimer += Time.deltaTime;
         if (debugTimer >= debugLogInterval)
@@ -120,9 +120,9 @@ public class CloudSim : MonoBehaviour
         }
 
         if (cloudMaterial != null) cloudMaterial.SetTexture("_MainTex", qcRead); // Visualize Qc (Cloud Water)
-        cloudMaterial.SetFloat("_QcMultiplier", 50f); 
+        cloudMaterial.SetFloat("_QcMultiplier", 50f);
     }
-    
+
     void SimulateStep()
     {
         int groups = Mathf.CeilToInt(resolution / 8f);
@@ -153,7 +153,7 @@ public class CloudSim : MonoBehaviour
             // Note: AddForces operates on the READ textures (which become WRITE textures for this step)
             compute.SetFloat("thetaLapse", thetaLapse); // Added for ambient theta calculation
             compute.SetFloat("qv0", qv0); // Added for ambient qv calculation
-            
+
             compute.SetTexture(kForce, "WriteVelocity", velocityRead);
             compute.SetTexture(kForce, "WriteDensity", densityRead);
             compute.SetTexture(kForce, "WriteTheta", thetaRead);
@@ -270,41 +270,41 @@ public class CloudSim : MonoBehaviour
     }
 
     // Inside CloudSim.cs (DebugLogValues() function)
-void DebugLogValues()
-{
-    int kDebug = CheckKernel("DebugReadback");
-    if (kDebug < 0) return;
-    
-    // Pass the normalized debug point to the shader
-    compute.SetVector("DebugCoord", debugPoint); 
-    compute.SetFloat("p0", p0);
-    compute.SetFloat("scaleHeight", scaleHeight);
-    compute.SetFloat("domainHeight", domainHeight);
+    void DebugLogValues()
+    {
+        int kDebug = CheckKernel("DebugReadback");
+        if (kDebug < 0) return;
 
-    // 1. Dispatch Kernel
-    compute.SetBuffer(kDebug, "DebugBuffer", debugBuffer);
-    compute.SetTexture(kDebug, "ReadTheta", thetaRead);
-    compute.SetTexture(kDebug, "ReadQv", qvRead);
-    compute.SetTexture(kDebug, "ReadQc", qcRead);
-    compute.Dispatch(kDebug, 1, 1, 1); // Dispatch only 1 thread
+        // Pass the normalized debug point to the shader
+        compute.SetVector("DebugCoord", debugPoint);
+        compute.SetFloat("p0", p0);
+        compute.SetFloat("scaleHeight", scaleHeight);
+        compute.SetFloat("domainHeight", domainHeight);
 
-    // 2. Read back data to CPU
-    debugBuffer.GetData(debugData);
+        // 1. Dispatch Kernel
+        compute.SetBuffer(kDebug, "DebugBuffer", debugBuffer);
+        compute.SetTexture(kDebug, "ReadTheta", thetaRead);
+        compute.SetTexture(kDebug, "ReadQv", qvRead);
+        compute.SetTexture(kDebug, "ReadQc", qcRead);
+        compute.Dispatch(kDebug, 1, 1, 1); // Dispatch only 1 thread
 
-    // 3. Log values
-    float p = debugData[0];
-    float theta = debugData[1];
-    float qv = debugData[2];
-    float qc = debugData[3];
-    float qs = debugData[4]; // <-- NEW: q_s is stored at index 4 (the start of the second float4 element)
-    
-    // Calculate height for context
-    float heightMeters = debugPoint.y * domainHeight;
+        // 2. Read back data to CPU
+        debugBuffer.GetData(debugData);
 
-    Debug.Log($"--- DEBUG Log @ {Time.time:F2}s ---");
-    Debug.Log($"Sample Point (Normalized Y): {debugPoint.y:F2} | Height: {heightMeters:F2} m");
-    Debug.Log($"P: {p/1000.0:F2} kPa | $\\theta$: {theta:F2} K | $q_v$: {qv:F4} | $q_c$: {qc:F4} | $q_s$: {qs:F4}");
-}
+        // 3. Log values
+        float p = debugData[0];
+        float theta = debugData[1];
+        float qv = debugData[2];
+        float qc = debugData[3];
+        float qs = debugData[4]; // <-- NEW: q_s is stored at index 4 (the start of the second float4 element)
+
+        // Calculate height for context
+        float heightMeters = debugPoint.y * domainHeight;
+
+        Debug.Log($"--- DEBUG Log @ {Time.time:F2}s ---");
+        Debug.Log($"Sample Point (Normalized Y): {debugPoint.y:F2} | Height: {heightMeters:F2} m");
+        Debug.Log($"P: {p / 1000.0:F2} kPa | $\\theta$: {theta:F2} K | $q_v$: {qv:F4} | $q_c$: {qc:F4} | $q_s$: {qs:F4}");
+    }
 
     // Helper / texture init
     void CreateAllTextures()
@@ -326,7 +326,7 @@ void DebugLogValues()
         // NOTE: Changed texture formats for single-channel tracers (theta, qv, qc, div, pressure)
     }
 
-    public RenderTexture DensityTexture => qcRead; // Expose Density Texture
+    public RenderTexture QcTexture => qcRead; // Expose Density Texture
 
     void InitializeTexture(ref RenderTexture tex, RenderTextureFormat format = RenderTextureFormat.ARGBFloat)
     {

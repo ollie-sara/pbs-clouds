@@ -20,7 +20,7 @@ Shader "Hidden/Clouds"
             #pragma fragment frag
 
             #include "UnityCG.cginc"
-            #include "Assets/Scripts/Rendering/Shaders/CloudDebug.cginc"
+            #include "Assets/Rendering/CloudDebug.cginc"
 
             // vertex input: position, UV
             struct appdata {

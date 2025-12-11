@@ -14,6 +14,10 @@ public class CloudSimulator : MonoBehaviour
     public float referencePotentialTemperature = 20.0f;
     public float vorticityStrength = 1.0f;
     public float buoyancyScale = 1.0f;
+    public float domainHeight = 2000.0f;
+    public float bubbleRadius = 100.0f;
+    public float bubbleCenter = 1000.0f;
+    public float bubbleDeltaTheta = 1.0f;
 
     [Header("Debugging")]
     public bool enableDebug = false;
@@ -61,17 +65,18 @@ public class CloudSimulator : MonoBehaviour
                 _computeVorticity,
                 _computeBuoyancy,
                 _accelerate,
-                _updateMixingRatios,
-                _updateTemperature,
+                _updateParameters,
                 _computeDivergence,
                 _solvePressure,
                 _addPressureToVelocity,
+                _initFields,
                 _debugValues;
 
     void Start()
     {
         InitializeBuffers();
         InitializeKernels();
+        InitializeData();
     }
 
     void Update()
@@ -84,14 +89,36 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetFloat("Dt", dt);
         computeShader.SetFloat("Dx", _dx);
         computeShader.SetVector("Resolution", new UnityEngine.Vector4(_Resolution.x, _Resolution.y, _Resolution.z, 0));
-        computeShader.SetFloat("ReferencePotentialTemperature", referencePotentialTemperature);
+        computeShader.SetFloat("ReferencePotentialTemperature", referencePotentialTemperature + 273.15f);
         computeShader.SetFloat("VorticityStrength", vorticityStrength);
         computeShader.SetFloat("BuoyancyScale", buoyancyScale);
+        computeShader.SetFloat("DomainHeight", domainHeight);
+        computeShader.SetFloat("BubbleRadius", bubbleRadius);
+        computeShader.SetFloat("BubbleCenter", bubbleCenter);
+        computeShader.SetFloat("BubbleDeltaTheta", bubbleDeltaTheta);
     }
 
     void DoStep()
     {
         SetUniformVariables();
+
+        if (enableDebug)
+        {
+            computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
+
+            computeShader.SetTexture(_debugValues, "R_U", _R_U);
+            computeShader.SetTexture(_debugValues, "R_Theta", _R_Theta);
+            computeShader.SetTexture(_debugValues, "R_p", _R_p);
+            computeShader.SetTexture(_debugValues, "R_Qv", _R_Qv);
+            computeShader.SetTexture(_debugValues, "R_Qc", _R_Qc);
+            computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
+
+            computeShader.Dispatch(_debugValues, 1, 1, 1);
+
+            _debugBuffer.GetData(_debugDataArray);
+            DebugData d = _debugDataArray[0];
+            Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4}");
+        }
 
         // 1. Advect Temperature
         // R_Theta, R_U -> RW_ThetaAdvected
@@ -137,77 +164,58 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_accelerate, "RW_U", _RW_U);
         Dispatch(_accelerate);
 
-        // 7. Update Mixing Ratios
-        // R_p, R_Theta, RW_QvAdvected, RW_QcAdvected -> RW_Qv, RW_Qc (Final for this step)
-        computeShader.SetTexture(_updateMixingRatios, "R_p", _R_p);
-        computeShader.SetTexture(_updateMixingRatios, "R_Theta", _R_Theta);
-        computeShader.SetTexture(_updateMixingRatios, "R_QvAdvected", _RW_QvAdvected);
-        computeShader.SetTexture(_updateMixingRatios, "R_QcAdvected", _RW_QcAdvected);
-        computeShader.SetTexture(_updateMixingRatios, "RW_Qv", _RW_Qv);
-        computeShader.SetTexture(_updateMixingRatios, "RW_Qc", _RW_Qc);
-        Dispatch(_updateMixingRatios);
-        // Swap Qv, Qc
+        // 7. Update Parameters
+        // RW_ThetaAdvected, R_p, R_Theta, RW_QvAdvected, RW_QcAdvected -> RW_Theta, RW_Qv, RW_Qc (Final for this step)
+        computeShader.SetTexture(_updateParameters, "RW_ThetaAdvected", _RW_ThetaAdvected);
+        computeShader.SetTexture(_updateParameters, "R_p", _R_p);
+        computeShader.SetTexture(_updateParameters, "R_Theta", _R_Theta);
+        computeShader.SetTexture(_updateParameters, "RW_QvAdvected", _RW_QvAdvected);
+        computeShader.SetTexture(_updateParameters, "RW_QcAdvected", _RW_QcAdvected);
+        computeShader.SetTexture(_updateParameters, "RW_Theta", _RW_Theta);
+        computeShader.SetTexture(_updateParameters, "RW_Qv", _RW_Qv);
+        computeShader.SetTexture(_updateParameters, "RW_Qc", _RW_Qc);
+        Dispatch(_updateParameters);
+        Swap(ref _R_Theta, ref _RW_Theta);
         Swap(ref _R_Qv, ref _RW_Qv);
         Swap(ref _R_Qc, ref _RW_Qc);
 
-        // 8. Update Temperature
-        // RW_ThetaAdvected, R_p, R_Theta, RW_QvAdvected, RW_QcAdvected -> RW_Theta (Final for this step)
-        computeShader.SetTexture(_updateTemperature, "R_ThetaAdvected", _RW_ThetaAdvected);
-        computeShader.SetTexture(_updateTemperature, "R_p", _R_p);
-        computeShader.SetTexture(_updateTemperature, "R_Theta", _R_Theta);
-        computeShader.SetTexture(_updateTemperature, "R_QvAdvected", _RW_QvAdvected);
-        computeShader.SetTexture(_updateTemperature, "R_QcAdvected", _RW_QcAdvected);
-        computeShader.SetTexture(_updateTemperature, "RW_Theta", _RW_Theta);
-        Dispatch(_updateTemperature);
-        // Swap Theta
-        Swap(ref _R_Theta, ref _RW_Theta);
+        // // 8. Compute Divergence
+        // // RW_U (Intermediate) -> RW_Divergence
+        // // Note: RW_U holds the unprojected velocity
+        // computeShader.SetTexture(_computeDivergence, "R_U", _RW_U);
+        // computeShader.SetTexture(_computeDivergence, "RW_Divergence", _RW_Divergence);
+        // Dispatch(_computeDivergence);
 
-        // 9. Compute Divergence
-        // RW_U (Intermediate) -> RW_Divergence
-        // Note: RW_U holds the unprojected velocity
-        computeShader.SetTexture(_computeDivergence, "R_U", _RW_U);
-        computeShader.SetTexture(_computeDivergence, "RW_Divergence", _RW_Divergence);
-        Dispatch(_computeDivergence);
+        // // 9. Solve Pressure
+        // // R_p, RW_p
+        // for (int i = 0; i < pressureIterations; i++)
+        // {
+        //     computeShader.SetTexture(_solvePressure, "R_Divergence", _RW_Divergence); // Divergence is constant during solve
+        //     computeShader.SetTexture(_solvePressure, "R_p", _R_p);
+        //     computeShader.SetTexture(_solvePressure, "RW_p", _RW_p);
+        //     Dispatch(_solvePressure);
+        //     Swap(ref _R_p, ref _RW_p);
+        // }
 
-        // 10. Solve Pressure
-        // R_p, RW_p
-        for (int i = 0; i < pressureIterations; i++)
-        {
-            computeShader.SetTexture(_solvePressure, "R_Divergence", _RW_Divergence); // Divergence is constant during solve
-            computeShader.SetTexture(_solvePressure, "R_p", _R_p);
-            computeShader.SetTexture(_solvePressure, "RW_p", _RW_p);
-            Dispatch(_solvePressure);
-            Swap(ref _R_p, ref _RW_p);
-        }
-
-        // 11. Add Pressure To Velocity
+        // 10. Add Pressure To Velocity
         // R_p (Final), RW_U (Unprojected) -> R_U (Final Projected Velocity for next frame)
         // Note: Using RW_U as input (unprojected) and R_U as output (new time step)
         computeShader.SetTexture(_addPressureToVelocity, "R_p", _R_p);
         computeShader.SetTexture(_addPressureToVelocity, "R_U", _RW_U); // Input: Unprojected
         computeShader.SetTexture(_addPressureToVelocity, "RW_U", _R_U); // Output: Projected
         Dispatch(_addPressureToVelocity);
+    }
 
-        // The result is now in _R_U, which will be the input for the next frame.
+    void InitializeData()
+    {
+        SetUniformVariables();
 
-        if (enableDebug)
-        {
-            computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
+        computeShader.SetTexture(_initFields, "RW_Theta", _R_Theta);
+        computeShader.SetTexture(_initFields, "RW_Qv", _R_Qv);
+        computeShader.SetTexture(_initFields, "RW_Qc", _R_Qc);
+        computeShader.SetTexture(_initFields, "RW_U", _R_U);
 
-            computeShader.SetTexture(_debugValues, "R_U", _R_U);
-            computeShader.SetTexture(_debugValues, "R_Theta", _R_Theta);
-            computeShader.SetTexture(_debugValues, "R_p", _R_p);
-            computeShader.SetTexture(_debugValues, "R_Qv", _R_Qv);
-            computeShader.SetTexture(_debugValues, "R_Qc", _R_Qc);
-            computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
-
-            // Dispatch 1 thread only (1,1,1) as we check ID in shader
-            computeShader.Dispatch(_debugValues, 1, 1, 1);
-
-            _debugBuffer.GetData(_debugDataArray);
-            DebugData d = _debugDataArray[0];
-            Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4}");
-        }
+        Dispatch(_initFields);
     }
 
     void Swap(ref RenderTexture a, ref RenderTexture b)
@@ -280,11 +288,11 @@ public class CloudSimulator : MonoBehaviour
         _computeVorticity = computeShader.FindKernel("ComputeVorticity");
         _computeBuoyancy = computeShader.FindKernel("ComputeBuoyancy");
         _accelerate = computeShader.FindKernel("Accelerate");
-        _updateMixingRatios = computeShader.FindKernel("UpdateMixingRatios");
-        _updateTemperature = computeShader.FindKernel("UpdateTemperature");
+        _updateParameters = computeShader.FindKernel("UpdateParameters");
         _computeDivergence = computeShader.FindKernel("ComputeDivergence");
         _solvePressure = computeShader.FindKernel("SolvePressure");
         _addPressureToVelocity = computeShader.FindKernel("AddPressureToVelocity");
+        _initFields = computeShader.FindKernel("InitFields");
         _debugValues = computeShader.FindKernel("DebugValues");
     }
 
@@ -303,6 +311,9 @@ public class CloudSimulator : MonoBehaviour
         if (_RW_Buoyancy != null) _RW_Buoyancy.Release();
         if (_RW_U != null) _RW_U.Release();
         if (_RW_p != null) _RW_p.Release();
+        if (_RW_Theta != null) _RW_Theta.Release();
+        if (_RW_Qv != null) _RW_Qv.Release();
+        if (_RW_Qc != null) _RW_Qc.Release();
         if (_debugBuffer != null) _debugBuffer.Release();
     }
 

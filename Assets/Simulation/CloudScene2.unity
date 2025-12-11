@@ -258,7 +258,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1190686181}
   - component: {fileID: 1190686180}
-  - component: {fileID: 1190686178}
+  - component: {fileID: 1190686182}
   m_Layer: 0
   m_Name: Cube
   m_TagString: Untagged
@@ -266,43 +266,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1190686178
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1190686177}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 266749495d016894c8a78e3800aec1ae, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::CloudSim
-  compute: {fileID: 7200000, guid: 5ec69a2426a656643be75c5fa5b30d1b, type: 3}
-  cloudMaterial: {fileID: 0}
-  p0: 100000
-  scaleHeight: 8000
-  theta0: 295
-  thetaLapse: 0.003
-  qv0: 0.03
-  gamma: 0.02
-  Hq: 2000
-  domainHeight: 2000
-  Rd: 287
-  g: 9.81
-  bubbleCenter: {x: 0.5, y: 0.1, z: 0.5}
-  bubbleRadius: 200
-  bubbleDeltaTheta: 5
-  resolution: 64
-  vorticityStrength: 10
-  swirlStrength: 5
-  buoyancy: 2
-  randomness: 0.5
-  LatentHeat: 2500000
-  Cp: 1004
-  simulationDt: 0.005
-  debugLogInterval: 1
-  debugPoint: {x: 0.5, y: 0.5, z: 0.5}
 --- !u!33 &1190686180
 MeshFilter:
   m_ObjectHideFlags: 0
@@ -320,12 +283,33 @@ Transform:
   m_GameObject: {fileID: 1190686177}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0.02931, y: 0, z: -1.4776}
-  m_LocalScale: {x: 2000, y: 2000, z: 2000}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 32, y: 32, z: 32}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1190686182
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1190686177}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9a88ebca0948fe46baae107d82eddc4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CloudSimulator
+  computeShader: {fileID: 7200000, guid: 0e5d02a3d756cd6418aa1b1c338e0e2d, type: 3}
+  cellSize: 1
+  dt: 0.001
+  pressureIterations: 40
+  referencePotentialTemperature: 20
+  vorticityStrength: 1
+  buoyancyScale: 1
+  enableDebug: 1
+  debugPoint: {x: -9, y: -4, z: 13}
 --- !u!1 &1792225556
 GameObject:
   m_ObjectHideFlags: 0
@@ -361,7 +345,7 @@ MonoBehaviour:
   container: {fileID: 1190686181}
   cloudTestParams: {x: 0, y: 0, z: 0}
   debugSphere: 0
-  cloudSim: {fileID: 1190686178}
+  cloudSimulator: {fileID: 1190686182}
   numStepsLight: 16
   rayOffsetStrength: 0
   blueNoise: {fileID: 2800000, guid: 8b18ff3f93adfac4fbf19c53bd639806, type: 3}
@@ -443,7 +427,7 @@ Transform:
   m_GameObject: {fileID: 1792225556}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: -3000}
+  m_LocalPosition: {x: 0, y: 0, z: -222}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -454,5 +438,5 @@ SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
   - {fileID: 989400667}
-  - {fileID: 1190686181}
   - {fileID: 1792225560}
+  - {fileID: 1190686181}

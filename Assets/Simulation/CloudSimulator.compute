@@ -26,6 +26,19 @@ Texture3D<float> R_Qc;    // Cloud Water
 Texture3D<float3> R_U;    // Velocity
 Texture3D<float> R_p;     // Pressure
 
+struct DebugData
+{
+    float3 velocity;
+    float temperature;
+    float pressure;
+    float qv;
+    float qc;
+    float buoyancy;
+};
+
+RWStructuredBuffer<DebugData> DebugOutput;
+int3 DebugPoint;
+
 // Kernels and Intermediary Values
 #pragma kernel AdvectTemperature
 RWTexture3D<float> RW_ThetaAdvected;
@@ -67,6 +80,9 @@ Texture3D<float> R_Divergence;
 RWTexture3D<float> RW_p;
 
 #pragma kernel AddPressureToVelocity
+
+#pragma kernel DebugValues
+
 
 SamplerState _LinearClamp;
 
@@ -294,4 +310,27 @@ void AddPressureToVelocity(uint3 id : SV_DispatchThreadID)
     );
 
     RW_U[id] = R_U[id] - pressureGradient * Dt;
-}   
+}
+
+[numthreads(1,1,1)]
+void DebugValues(uint3 id : SV_DispatchThreadID)
+{
+    // Only run for the specific debug point
+    if (id.x != (uint)DebugPoint.x || id.y != (uint)DebugPoint.y || id.z != (uint)DebugPoint.z) return;
+
+    DebugData data;
+    data.velocity = R_U[id].xyz;
+    data.temperature = R_Theta[id];
+    data.pressure = R_p[id];
+    data.qv = R_Qv[id];
+    data.qc = R_Qc[id];
+    
+    // Recompute buoyancy for debug purposes as it's a temporary value
+    // Same formula as ComputeBuoyancy
+    float theta_v = R_Theta[id] * (1.0 + 0.61 * R_Qv[id]);
+    float q_H = R_Qc[id];
+    float B = g * ((theta_v / ReferencePotentialTemperature) - q_H * BuoyancyScale);
+    data.buoyancy = B;
+
+    DebugOutput[0] = data;
+}

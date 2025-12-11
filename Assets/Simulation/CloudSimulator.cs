@@ -1,4 +1,3 @@
-using System.Numerics;
 using UnityEngine;
 
 public class CloudSimulator : MonoBehaviour
@@ -16,9 +15,25 @@ public class CloudSimulator : MonoBehaviour
     public float vorticityStrength = 1.0f;
     public float buoyancyScale = 1.0f;
 
+    [Header("Debugging")]
+    public bool enableDebug = false;
+    public Vector3Int debugPoint;
+
+    struct DebugData
+    {
+        public Vector3 velocity;
+        public float temperature;
+        public float pressure;
+        public float qv;
+        public float qc;
+        public float buoyancy;
+    };
+
     // Buffers
     private float _dx;
     private Vector3Int _Resolution;
+    private ComputeBuffer _debugBuffer;
+    private DebugData[] _debugDataArray;
     private RenderTexture _R_Theta; // Temperature
     private RenderTexture _R_Qv;    // Water Vapor
     private RenderTexture _R_Qc;    // Cloud Water
@@ -50,7 +65,8 @@ public class CloudSimulator : MonoBehaviour
                 _updateTemperature,
                 _computeDivergence,
                 _solvePressure,
-                _addPressureToVelocity;
+                _addPressureToVelocity,
+                _debugValues;
 
     void Start()
     {
@@ -173,6 +189,25 @@ public class CloudSimulator : MonoBehaviour
         Dispatch(_addPressureToVelocity);
 
         // The result is now in _R_U, which will be the input for the next frame.
+
+        if (enableDebug)
+        {
+            computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
+
+            computeShader.SetTexture(_debugValues, "R_U", _R_U);
+            computeShader.SetTexture(_debugValues, "R_Theta", _R_Theta);
+            computeShader.SetTexture(_debugValues, "R_p", _R_p);
+            computeShader.SetTexture(_debugValues, "R_Qv", _R_Qv);
+            computeShader.SetTexture(_debugValues, "R_Qc", _R_Qc);
+            computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
+
+            // Dispatch 1 thread only (1,1,1) as we check ID in shader
+            computeShader.Dispatch(_debugValues, 1, 1, 1);
+
+            _debugBuffer.GetData(_debugDataArray);
+            DebugData d = _debugDataArray[0];
+            Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4}");
+        }
     }
 
     void Swap(ref RenderTexture a, ref RenderTexture b)
@@ -220,6 +255,9 @@ public class CloudSimulator : MonoBehaviour
         _RW_Theta = CreateBuffer(RenderTextureFormat.RFloat);
         _RW_Qv = CreateBuffer(RenderTextureFormat.RFloat);
         _RW_Qc = CreateBuffer(RenderTextureFormat.RFloat);
+
+        _debugBuffer = new ComputeBuffer(1, 32); // 32 bytes stride
+        _debugDataArray = new DebugData[1];
     }
 
     RenderTexture CreateBuffer(RenderTextureFormat format)
@@ -247,6 +285,7 @@ public class CloudSimulator : MonoBehaviour
         _computeDivergence = computeShader.FindKernel("ComputeDivergence");
         _solvePressure = computeShader.FindKernel("SolvePressure");
         _addPressureToVelocity = computeShader.FindKernel("AddPressureToVelocity");
+        _debugValues = computeShader.FindKernel("DebugValues");
     }
 
     void OnDestroy()
@@ -264,5 +303,24 @@ public class CloudSimulator : MonoBehaviour
         if (_RW_Buoyancy != null) _RW_Buoyancy.Release();
         if (_RW_U != null) _RW_U.Release();
         if (_RW_p != null) _RW_p.Release();
+        if (_debugBuffer != null) _debugBuffer.Release();
+    }
+
+    void OnDrawGizmos()
+    {
+        if (enableDebug)
+        {
+            Gizmos.color = Color.red;
+            // Convert grid coordinate to world position
+            // Assuming localScale corresponds to the domain size, and 0,0,0 is at transform.position?
+            // Actually _Resolution is derived from scale/cellSize.
+            // Pos = debugPoint * cellSize + transform.position (if origin is corner)
+            // Or if the simulation is in 0..1 space scaled by transform. But let's assume standard grid mapping.
+
+            // Let's assume the grid starts at transform.position and extends by transform.localScale.
+            // cell center:
+            Vector3 worldPos = transform.position + new Vector3(debugPoint.x * cellSize + cellSize * 0.5f, debugPoint.y * cellSize + cellSize * 0.5f, debugPoint.z * cellSize + cellSize * 0.5f);
+            Gizmos.DrawWireSphere(worldPos, cellSize * 0.5f);
+        }
     }
 }

@@ -7,15 +7,24 @@ public class CloudSimulator : MonoBehaviour
     public ComputeShader computeShader;
 
     [Header("Simulation Settings")]
-    public float cellSize = 1.0f;
+    public int resolutionY = 128;
     public float dt = 0.07f;
     public int pressureIterations = 40;
     [Range(15.0f, 30.0f)]
     public float referencePotentialTemperature = 20.0f;
     public float vorticityStrength = 1.0f;
     public float buoyancyScale = 1.0f;
-    public float domainHeight = 2000.0f;
-    public float noiseFrequency = 4.0f;
+    public Texture2D temperatureMap;
+    public float floorTempBase = 293.15f;
+    public float floorTempRange = 10.0f;
+
+    public Texture2D humidityMap;
+    public float floorHumidBase = 0.01f;
+    public float floorHumidRange = 0.02f;
+
+    [Header("Atmosphere Stability")]
+    public float inversionHeight = 1200.0f;
+    public float inversionStrength = 0.02f; // K/m
 
     [Header("Debugging")]
     public bool enableDebug = false;
@@ -105,8 +114,13 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetFloat("RefTemp", referencePotentialTemperature + 273.15f);
         computeShader.SetFloat("VorticityStrength", vorticityStrength);
         computeShader.SetFloat("BuoyancyScale", buoyancyScale);
-        computeShader.SetFloat("DomainHeight", domainHeight);
-        computeShader.SetFloat("NoiseFrequency", noiseFrequency);
+        computeShader.SetFloat("DomainHeight", transform.localScale.y);
+        computeShader.SetFloat("FloorTempBase", floorTempBase);
+        computeShader.SetFloat("FloorTempRange", floorTempRange);
+        computeShader.SetFloat("FloorHumBase", floorHumidBase);
+        computeShader.SetFloat("FloorHumRange", floorHumidRange);
+        computeShader.SetFloat("InversionHeight", inversionHeight);
+        computeShader.SetFloat("InversionStrength", inversionStrength);
     }
 
     void DoStep()
@@ -118,6 +132,10 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_applyBoundaryConditions, "RW_Theta", _Theta);
         computeShader.SetTexture(_applyBoundaryConditions, "RW_Qv", _Qv);
         computeShader.SetTexture(_applyBoundaryConditions, "RW_Qc", _Qc);
+
+        if (temperatureMap != null) computeShader.SetTexture(_applyBoundaryConditions, "TemperatureMap", temperatureMap);
+        if (humidityMap != null) computeShader.SetTexture(_applyBoundaryConditions, "HumidityMap", humidityMap);
+
         Dispatch(_applyBoundaryConditions);
 
         LogValue(_Theta, "[0] Theta");
@@ -268,12 +286,17 @@ public class CloudSimulator : MonoBehaviour
 
     void InitializeBuffers()
     {
-        _dx = cellSize;
+        Vector3 domainSize = transform.localScale;
+        _dx = domainSize.y / resolutionY;
+
+        // Ensure cubic cells
         _Resolution = new Vector3Int(
-            Mathf.FloorToInt(transform.localScale.x / cellSize),
-            Mathf.FloorToInt(transform.localScale.y / cellSize),
-            Mathf.FloorToInt(transform.localScale.z / cellSize)
+            Mathf.RoundToInt(domainSize.x / _dx),
+            resolutionY,
+            Mathf.RoundToInt(domainSize.z / _dx)
         );
+
+        Debug.Log($"[CloudSim] Initialized Grid: {_Resolution} with CellSize: {_dx}m for Domain: {domainSize}");
 
         _Theta = CreateBuffer(RenderTextureFormat.RFloat);
         _Qv = CreateBuffer(RenderTextureFormat.RFloat);
@@ -360,9 +383,12 @@ public class CloudSimulator : MonoBehaviour
 
             // Assuming _debugDataArray[0].position holds the grid coordinates of the cell to highlight
             // and that DebugData has a public Vector3Int field named 'position'.
+            // Calculate cell size dynamically for gizmos
+            float localCellSize = transform.localScale.y / resolutionY;
+
             Vector3Int debugGridPoint = debugPoint;
-            Vector3 debugCellCenter = worldCorner + (Vector3)debugGridPoint * cellSize + Vector3.one * cellSize * 0.5f;
-            Gizmos.DrawWireCube(debugCellCenter, Vector3.one * cellSize);
+            Vector3 debugCellCenter = worldCorner + (Vector3)debugGridPoint * localCellSize + Vector3.one * localCellSize * 0.5f;
+            Gizmos.DrawWireCube(debugCellCenter, Vector3.one * localCellSize);
         }
     }
 

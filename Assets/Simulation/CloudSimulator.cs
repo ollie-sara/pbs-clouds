@@ -37,6 +37,7 @@ public class CloudSimulator : MonoBehaviour
     private float _dx;
     private Vector3Int _Resolution;
     private ComputeBuffer _debugBuffer;
+    private ComputeBuffer _singleFloatBuffer;
     private DebugData[] _debugDataArray;
     private RenderTexture _Theta; // Temperature
     private RenderTexture _Qv;    // Water Vapor
@@ -71,7 +72,8 @@ public class CloudSimulator : MonoBehaviour
                 _computeDivergence,
                 _solvePressure,
                 _addPressureToVelocity,
-                _debugValues;
+                _debugValues,
+                _debugValue;
 
     void Start()
     {
@@ -118,23 +120,25 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_applyBoundaryConditions, "RW_Qc", _Qc);
         Dispatch(_applyBoundaryConditions);
 
-        if (enableDebug)
-        {
-            computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
+        LogValue(_Theta, "[0] Theta");
 
-            computeShader.SetTexture(_debugValues, "R_U", _U);
-            computeShader.SetTexture(_debugValues, "R_Theta", _Theta);
-            computeShader.SetTexture(_debugValues, "R_p", _p);
-            computeShader.SetTexture(_debugValues, "R_Qv", _Qv);
-            computeShader.SetTexture(_debugValues, "R_Qc", _Qc);
-            computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
+        // if (enableDebug)
+        // {
+        //     computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
 
-            computeShader.Dispatch(_debugValues, 1, 1, 1);
+        //     computeShader.SetTexture(_debugValues, "R_U", _U);
+        //     computeShader.SetTexture(_debugValues, "R_Theta", _Theta);
+        //     computeShader.SetTexture(_debugValues, "R_p", _p);
+        //     computeShader.SetTexture(_debugValues, "R_Qv", _Qv);
+        //     computeShader.SetTexture(_debugValues, "R_Qc", _Qc);
+        //     computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
 
-            _debugBuffer.GetData(_debugDataArray);
-            DebugData d = _debugDataArray[0];
-            Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4} | RefT: {d.refTemp:F2} | ThetaV: {d.thetaV:F2}");
-        }
+        //     computeShader.Dispatch(_debugValues, 1, 1, 1);
+
+        //     _debugBuffer.GetData(_debugDataArray);
+        //     DebugData d = _debugDataArray[0];
+        //     Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4} | RefT: {d.refTemp:F2} | ThetaV: {d.thetaV:F2}");
+        // }
 
         // 1. Advect Temperature
         // R_Theta, R_U -> RW_ThetaAdvected
@@ -143,6 +147,8 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _ThetaAdvected);
         Dispatch(_advectCenter);
 
+        LogValue(_ThetaAdvected, "[1] ThetaAdvected");
+
         // 2. Advect Mixing Ratios
         // R_Qv, R_Qc, R_U -> RW_QvAdvected, RW_QcAdvected
         computeShader.SetTexture(_advectCenter, "R_Quantity", _Qv);
@@ -150,10 +156,14 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _QvAdvected);
         Dispatch(_advectCenter);
 
+        LogValue(_QvAdvected, "[2] QvAdvected");
+
         computeShader.SetTexture(_advectCenter, "R_Quantity", _Qc);
         computeShader.SetTexture(_advectCenter, "R_U", _U);
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _QcAdvected);
         Dispatch(_advectCenter);
+
+        LogValue(_QcAdvected, "[3] QcAdvected");
 
         // 3. Advect Velocity
         // R_U -> RW_UAdvected
@@ -161,11 +171,15 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectVelocity, "RW_UAdvected", _UAdvected);
         Dispatch(_advectVelocity);
 
+        LogValue(_UAdvected, "[4] UAdvected");
+
         // 4. Compute Vorticity
         // R_U -> RW_Vorticity
         computeShader.SetTexture(_computeVorticity, "R_U", _U);
         computeShader.SetTexture(_computeVorticity, "RW_Vorticity", _Vorticity);
         Dispatch(_computeVorticity);
+
+        LogValue(_Vorticity, "[5] Vorticity");
 
         // 5. Compute Buoyancy
         // R_Theta, R_Qv, R_Qc -> RW_Buoyancy
@@ -183,6 +197,8 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_accelerate, "RW_U", _AcceleratedU);
         Dispatch(_accelerate);
 
+        LogValue(_AcceleratedU, "[6] AcceleratedU");
+
         // 7. Update Parameters
         // RW_ThetaAdvected, R_p, R_Theta, RW_QvAdvected, RW_QcAdvected -> RW_Theta, RW_Qv, RW_Qc (Final for this step)
         computeShader.SetTexture(_updateParameters, "R_ThetaAdvected", _ThetaAdvected);
@@ -198,10 +214,16 @@ public class CloudSimulator : MonoBehaviour
         Swap(ref _Qv, ref _New_Qv);
         Swap(ref _Qc, ref _New_Qc);
 
+        LogValue(_Theta, "[7] Theta");
+        LogValue(_Qv, "[7] Qv");
+        LogValue(_Qc, "[7] Qc");
+
         // 7.5 Compute Divergence
         computeShader.SetTexture(_computeDivergence, "R_U", _AcceleratedU);
         computeShader.SetTexture(_computeDivergence, "RW_Divergence", _Divergence);
         Dispatch(_computeDivergence);
+
+        LogValue(_Divergence, "[7.5] Divergence");
 
         // 7.6 Solve Pressure (Jacobi Iteration)
         // R_p, R_Divergence -> RW_p
@@ -214,12 +236,16 @@ public class CloudSimulator : MonoBehaviour
             Swap(ref _p, ref _pWrite);
         }
 
+        LogValue(_p, "[7.6] p");
+
         // 8. Add Pressure To Velocity
         // R_p (Final), RW_U (Unprojected) -> R_U (Final Projected Velocity for next frame)
         computeShader.SetTexture(_addPressureToVelocity, "R_p", _p);
         computeShader.SetTexture(_addPressureToVelocity, "R_U", _AcceleratedU);
         computeShader.SetTexture(_addPressureToVelocity, "RW_U", _U);
         Dispatch(_addPressureToVelocity);
+
+        LogValue(_U, "[8] U");
     }
 
     void Swap(ref RenderTexture a, ref RenderTexture b)
@@ -267,6 +293,7 @@ public class CloudSimulator : MonoBehaviour
         _New_Qv = CreateBuffer(RenderTextureFormat.RFloat);
         _AcceleratedU = CreateBuffer(RenderTextureFormat.ARGBFloat);
 
+        _singleFloatBuffer = new ComputeBuffer(1, 4); // 4 bytes for one float
         _debugBuffer = new ComputeBuffer(1, 40); // 40 bytes stride
         _debugDataArray = new DebugData[1];
     }
@@ -297,10 +324,12 @@ public class CloudSimulator : MonoBehaviour
         _solvePressure = computeShader.FindKernel("SolvePressure");
         _addPressureToVelocity = computeShader.FindKernel("AddPressureToVelocity");
         _debugValues = computeShader.FindKernel("DebugValues");
+        _debugValue = computeShader.FindKernel("DebugValue");
     }
 
     void OnDestroy()
     {
+        if (_singleFloatBuffer != null) _singleFloatBuffer.Release();
         if (_Theta != null) _Theta.Release();
         if (_Qv != null) _Qv.Release();
         if (_Qc != null) _Qc.Release();
@@ -335,5 +364,18 @@ public class CloudSimulator : MonoBehaviour
             Vector3 debugCellCenter = worldCorner + (Vector3)debugGridPoint * cellSize + Vector3.one * cellSize * 0.5f;
             Gizmos.DrawWireCube(debugCellCenter, Vector3.one * cellSize);
         }
+    }
+
+    void LogValue(RenderTexture _Value, string description)
+    {
+        if (!enableDebug) return;
+        computeShader.SetTexture(_debugValue, "R_Value", _Value);
+        computeShader.SetBuffer(_debugValue, "DebugBuffer", _singleFloatBuffer);
+        computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
+        Dispatch(_debugValue);
+
+        float[] value = new float[1];
+        _singleFloatBuffer.GetData(value);
+        Debug.Log(description + ": " + value[0]);
     }
 }

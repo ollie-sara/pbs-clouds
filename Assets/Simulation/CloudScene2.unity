@@ -302,16 +302,16 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CloudSimulator
   computeShader: {fileID: 7200000, guid: 0e5d02a3d756cd6418aa1b1c338e0e2d, type: 3}
-  cellSize: 2
-  dt: 0.001
+  cellSize: 1
+  dt: 0.0001
   pressureIterations: 50
   referencePotentialTemperature: 20
   vorticityStrength: 1
   buoyancyScale: 1
-  domainHeight: 256
+  domainHeight: 128
   noiseFrequency: 4
   enableDebug: 1
-  debugPoint: {x: -19, y: 0, z: 0}
+  debugPoint: {x: 64, y: 12, z: 64}
 --- !u!1 &1792225556
 GameObject:
   m_ObjectHideFlags: 0
@@ -351,7 +351,7 @@ MonoBehaviour:
   numStepsLight: 16
   rayOffsetStrength: 0
   blueNoise: {fileID: 2800000, guid: 8b18ff3f93adfac4fbf19c53bd639806, type: 3}
-  densityMultiplier: 1
+  densityMultiplier: 5
   densityOffset: 0
   lightAbsorptionThroughCloud: 1
   lightAbsorptionTowardSun: 1

@@ -10,14 +10,14 @@ float DomainHeight;
 float NoiseFrequency;
 
 // Constants
-const float c_p = 1005.0f; // Heat capacity of air
-const float R_d = 287.05f; // Specific gas constant for dry air
-const float L = 2260000f; // Latent heat of vaporization
-const float g = 9.81f; // Gravitational acceleration
-const float p_0 = 101325f; // Reference pressure
-const float gamma = 0.01f;
-const float thetaLapse = 0.0065f; // Background potential temperature lapse rate (K/m)
-const float qv_0 = 0.02f; // Initial water vapor mixing ratio
+#define CP 1005.0
+#define RD 287.05
+#define LATENT_HEAT 2260000.0
+#define GRAVITY 9.81
+#define P0 101325.0
+#define LAPSE_RATE 0.01
+#define THETA_LAPSE 0.0065
+#define QV0 0.02
 
 
 ///////////////////////////////////////////////
@@ -42,9 +42,6 @@ struct DebugData
     float refTemp;
     float thetaV;
 };
-
-RWStructuredBuffer<DebugData> DebugOutput;
-int3 DebugPoint;
 
 // Kernels and Intermediary Values
 
@@ -89,6 +86,11 @@ RWTexture3D<float> RW_p;
 #pragma kernel AddPressureToVelocity
 
 #pragma kernel DebugValues
+#pragma kernel DebugValue
+Texture3D<float> R_Value;
+RWStructuredBuffer<DebugData> DebugOutput;
+RWBuffer<float> DebugBuffer;
+int3 DebugPoint;
 
 SamplerState _LinearClamp;
 
@@ -175,25 +177,6 @@ void InitializeSimulation(uint3 id : SV_DispatchThreadID)
     RW_U[id] = float4(noiseValX * 0.1, 0, noiseValZ * 0.1, 0); // Small initial velocity
     RW_Qv[id] = 0.01 + snoise(pos.xz) * 0.005; // Initial vapor
     RW_Qc[id] = 0.0;
-    
-    // Warm Bubble perturbation
-    float3 center = Resolution.xyz * 0.5;
-    center.y = Resolution.y * 0.1; // Start near bottom
-    float dist = distance(float3(id), center);
-    float radius = Resolution.x * 0.2;
-    
-    if (dist < radius)
-    {
-        // Strong but not too hot bubble to allow condensation
-        // (+2K is enough for buoyancy, Qv=0.04 is huge compared to saturation)
-        RW_Theta[id] = RefTemp + 2.0 * cos((dist/radius) * 1.57);
-        RW_Qv[id] = 0.04; 
-    }
-    else
-    {
-        RW_Theta[id] = RefTemp;
-        RW_Qv[id] = 0.01;
-    }
 }
 
 
@@ -293,7 +276,7 @@ void AdvectCenter(uint3 id : SV_DispatchThreadID)
 
     float3 pos = float3(id.x + 0.5, id.y + 0.5, id.z + 0.5) / Resolution.xyz;
     float3 velocity = R_U.SampleLevel(_LinearClamp, pos, 0).xyz;
-    float3 oldPos = pos - velocity * Dt * (1.0 / Dx);
+    float3 oldPos = pos - velocity * Dt / (Resolution.xyz * Dx);
     float newQuantity = R_Quantity.SampleLevel(_LinearClamp, oldPos, 0);
 
     RW_QuantityAdvected[id] = newQuantity;
@@ -306,17 +289,17 @@ void AdvectVelocity(uint3 id : SV_DispatchThreadID)
 
     float3 posU = float3(id.x, id.y + 0.5, id.z + 0.5);
     float3 velAtU = R_U.SampleLevel(_LinearClamp, posU / Resolution.xyz, 0).xyz;
-    float3 oldPosU = posU - velAtU * Dt * (1.0 / Dx);
+    float3 oldPosU = posU - velAtU * Dt / (Resolution.xyz * Dx);
     float newU = R_U.SampleLevel(_LinearClamp, oldPosU / Resolution.xyz, 0).x;
     
     float3 posV = float3(id.x + 0.5, id.y, id.z + 0.5);
     float3 velAtV = R_U.SampleLevel(_LinearClamp, posV / Resolution.xyz, 0).xyz;
-    float3 oldPosV = posV - velAtV * Dt * (1.0 / Dx);
+    float3 oldPosV = posV - velAtV * Dt / (Resolution.xyz * Dx);
     float newV = R_U.SampleLevel(_LinearClamp, oldPosV / Resolution.xyz, 0).y;
     
     float3 posW = float3(id.x + 0.5, id.y + 0.5, id.z);
     float3 velAtW = R_U.SampleLevel(_LinearClamp, posW / Resolution.xyz, 0).xyz;
-    float3 oldPosW = posW - velAtW * Dt * (1.0 / Dx);
+    float3 oldPosW = posW - velAtW * Dt / (Resolution.xyz * Dx);
     float newW = R_U.SampleLevel(_LinearClamp, oldPosW / Resolution.xyz, 0).z;
     
     RW_UAdvected[id] = float4(newU, newV, newW, 0);
@@ -359,7 +342,7 @@ void ComputeBuoyancy(uint3 id : SV_DispatchThreadID)
 
     float theta_v = R_Theta[id] * (1.0 + 0.61 * R_Qv[id]);
     float q_H = R_Qc[id];
-    float B = g * ((theta_v / RefTemp) - 1.0 - q_H * BuoyancyScale);
+    float B = GRAVITY * ((theta_v / RefTemp) - q_H * BuoyancyScale);
 
     RW_Buoyancy[id] = B;
 }  
@@ -388,13 +371,13 @@ void UpdateParameters(uint3 id : SV_DispatchThreadID)
 
     // Local environmental pressure (Hydrostatic)
     // P = P0 * (1 - Gamma * z / T0)^(g / (R * Gamma))
-    float exponent = g / (R_d * gamma);
-    float base = 1.0 - (z_m * gamma) / (RefTemp);
-    float p = p_0 * pow(max(0.0001, base), exponent);
+    float exponent = GRAVITY / (RD * LAPSE_RATE);
+    float base = 1.0 - (z_m * LAPSE_RATE) / (RefTemp);
+    float p = P0 * pow(max(0.0001, base), exponent);
 
     // Temperature
-    float k = R_d / c_p;
-    float exner = pow(p / p_0, k);
+    float k = RD / CP;
+    float exner = pow(p / P0, k);
     float T = R_Theta[id] * exner;
     float T_c = T - 273.15; // Convert to Celsius for Bolton formula
 
@@ -402,7 +385,7 @@ void UpdateParameters(uint3 id : SV_DispatchThreadID)
     // 380.16 comes from 0.622 * 611.2
     float q_s = (380.16 / p) * exp(17.67 * T_c / (T_c + 243.5));
 
-    float deltaQv = min(q_s - R_QvAdvected[id], R_QcAdvected[id]);
+    float deltaQv = min(q_s - R_QvAdvected[id], R_QcAdvected[id]) * 0.1;
     float qv = R_QvAdvected[id] + deltaQv;
     float qc = R_QcAdvected[id] - deltaQv;
     
@@ -410,7 +393,7 @@ void UpdateParameters(uint3 id : SV_DispatchThreadID)
     RW_Qc[id] = qc;
     
     float deltaC = -deltaQv;
-    float theta = R_ThetaAdvected[id] + ((L * deltaC) / (c_p * exner));
+    float theta = R_ThetaAdvected[id] + ((LATENT_HEAT * deltaC) / (CP * exner));
     
     RW_Theta[id] = theta;
 }
@@ -587,10 +570,18 @@ void DebugValues(uint3 id : SV_DispatchThreadID)
     // Same formula as ComputeBuoyancy
     float theta_v = R_Theta[p] * (1.0 + 0.61 * R_Qv[p]);
     float q_H = R_Qc[p];
-    float B = g * ((theta_v / RefTemp) - 1.0 - q_H * BuoyancyScale);
+    float B = GRAVITY * ((theta_v / RefTemp) - q_H * BuoyancyScale);
     data.buoyancy = B;
     data.refTemp = RefTemp;
     data.thetaV = theta_v;
 
     DebugOutput[0] = data;
+}
+
+[numthreads(1,1,1)]
+void DebugValue(uint3 id : SV_DispatchThreadID)
+{
+    int3 p = DebugPoint;
+    if (p.x >= Resolution.x || p.y >= Resolution.y || p.z >= Resolution.z || p.x < 0 || p.y < 0 || p.z < 0) return;
+    DebugBuffer[0] = R_Value[p];
 }

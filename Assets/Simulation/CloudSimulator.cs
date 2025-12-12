@@ -26,6 +26,10 @@ public class CloudSimulator : MonoBehaviour
     public float inversionHeight = 1200.0f;
     public float inversionStrength = 0.02f; // K/m
 
+    [Header("Obstacles")]
+    public LayerMask obstacleLayer; // Layer for static mesh obstacles
+    private Texture3D obstacleMap;
+
     [Header("Debugging")]
     public bool enableDebug = false;
     public Vector3Int debugPoint;
@@ -88,6 +92,7 @@ public class CloudSimulator : MonoBehaviour
     {
         InitializeBuffers();
         InitializeKernels();
+        BakeObstacles();
         InitializeSimulation();
     }
 
@@ -348,6 +353,46 @@ public class CloudSimulator : MonoBehaviour
         _addPressureToVelocity = computeShader.FindKernel("AddPressureToVelocity");
         _debugValues = computeShader.FindKernel("DebugValues");
         _debugValue = computeShader.FindKernel("DebugValue");
+    }
+
+    void BakeObstacles()
+    {
+        if (obstacleMap != null) Destroy(obstacleMap);
+        obstacleMap = new Texture3D(_Resolution.x, _Resolution.y, _Resolution.z, TextureFormat.RHalf, false);
+        obstacleMap.wrapMode = TextureWrapMode.Clamp;
+        obstacleMap.filterMode = FilterMode.Point; // We want hard boundaries
+
+        Color[] colors = new Color[_Resolution.x * _Resolution.y * _Resolution.z];
+
+        Vector3 containerSize = transform.lossyScale;
+        Vector3 containerMin = transform.position - containerSize * 0.5f;
+        Vector3 voxelSize = new Vector3(containerSize.x / _Resolution.x, containerSize.y / _Resolution.y, containerSize.z / _Resolution.z);
+        // Radius: slightly larger than half-voxel to ensure coverage, but not too large to bleed
+        float checkRadius = Mathf.Min(voxelSize.x, Mathf.Min(voxelSize.y, voxelSize.z)) * 0.55f;
+        for (int z = 0; z < _Resolution.z; z++)
+        {
+            for (int y = 0; y < _Resolution.y; y++)
+            {
+                for (int x = 0; x < _Resolution.x; x++)
+                {
+                    // Center of voxel
+                    Vector3 localPos = new Vector3((x + 0.5f) * voxelSize.x, (y + 0.5f) * voxelSize.y, (z + 0.5f) * voxelSize.z);
+                    Vector3 worldPos = containerMin + localPos;
+
+                    bool hit = Physics.CheckSphere(worldPos, checkRadius, obstacleLayer);
+
+                    int idx = x + y * _Resolution.x + z * _Resolution.x * _Resolution.y;
+                    // White = Obstacle, Black = Empty
+                    colors[idx] = hit ? new Color(1, 0, 0, 0) : new Color(0, 0, 0, 0);
+                }
+            }
+        }
+
+        obstacleMap.SetPixels(colors);
+        obstacleMap.Apply();
+
+        // Pass to Compute
+        computeShader.SetTexture(_applyBoundaryConditions, "ObstacleMap", obstacleMap);
     }
 
     void OnDestroy()

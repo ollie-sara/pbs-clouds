@@ -36,6 +36,8 @@ Texture3D<float> R_Qc;    // Cloud Water
 Texture3D<float4> R_U;    // Velocity
 Texture3D<float> R_p;     // Pressure
 
+Texture3D<float> ObstacleMap;
+
 struct DebugData
 {
     float3 velocity;
@@ -147,9 +149,11 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     float3 pos = float3(id.x + 0.5, id.y + 0.5, id.z + 0.5) / Resolution.xyz;
     float3 vel = RW_U[id].xyz;
 
+    float obstacleVal = ObstacleMap.SampleLevel(_LinearClamp, pos, 0);
+
     // VELOCITY
     // Bottom boundary (y=0): no-slip (all components zero)
-    if (id.y == 0)
+    if (obstacleVal > 0.5)
     {
         vel = float3(0, 0, 0);
     }
@@ -175,7 +179,7 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     // MIXING RATIOS
     float qc = RW_Qc[id];
     if (id.x == 0 || id.x == Resolution.x - 1 ||
-        id.y == 0 || id.y == Resolution.y - 1 ||
+        obstacleVal > 0.5 || id.y == Resolution.y - 1 ||
         id.z == 0 || id.z == Resolution.z - 1)
     {
         qc = 0;
@@ -205,7 +209,7 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     {
         qv = RW_Qv[uint3(id.x, id.y, 0)];
     }
-    else if (id.y == 0)
+    else if (obstacleVal > 0.5)
     {
         qv = FloorHumBase + HumidityMap.SampleLevel(_LinearClamp, pos.xz, 0) * FloorHumRange;
     }
@@ -219,7 +223,7 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     {   
         theta = RefTemp;
     }
-    else if (id.y == 0)
+    else if (obstacleVal > 0.5)
     {
         theta = FloorTempBase + TemperatureMap.SampleLevel(_LinearClamp, pos.xz, 0) * FloorTempRange;
     }

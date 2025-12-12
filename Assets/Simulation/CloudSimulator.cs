@@ -12,6 +12,7 @@ public class CloudSimulator : MonoBehaviour
     public int pressureIterations = 40;
     [Range(15.0f, 30.0f)]
     public float referencePotentialTemperature = 20.0f;
+    public float stratification = 0.05f;
     public float vorticityStrength = 1.0f;
     public float buoyancyScale = 1.0f;
     public Texture2D temperatureMap;
@@ -22,9 +23,8 @@ public class CloudSimulator : MonoBehaviour
     public float floorHumidBase = 0.01f;
     public float floorHumidRange = 0.02f;
 
-    [Header("Atmosphere Stability")]
-    public float inversionHeight = 1200.0f;
-    public float inversionStrength = 0.02f; // K/m
+    [Header("Boundary Conditions")]
+    public Vector2 boundaryVelocity = new Vector2(0, 0);
 
     [Header("Obstacles")]
     public LayerMask obstacleLayer; // Layer for static mesh obstacles
@@ -51,7 +51,6 @@ public class CloudSimulator : MonoBehaviour
     private Vector3Int _Resolution;
     private ComputeBuffer _debugBuffer;
     private ComputeBuffer _singleFloatBuffer;
-    private DebugData[] _debugDataArray;
     private RenderTexture _Theta; // Temperature
     private RenderTexture _Qv;    // Water Vapor
     private RenderTexture _Qc;    // Cloud Water
@@ -117,6 +116,7 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetFloat("Dx", _dx);
         computeShader.SetVector("Resolution", new UnityEngine.Vector4(_Resolution.x, _Resolution.y, _Resolution.z, 0));
         computeShader.SetFloat("RefTemp", referencePotentialTemperature + 273.15f);
+        computeShader.SetFloat("Stratification", stratification);
         computeShader.SetFloat("VorticityStrength", vorticityStrength);
         computeShader.SetFloat("BuoyancyScale", buoyancyScale);
         computeShader.SetFloat("DomainHeight", transform.localScale.y);
@@ -124,8 +124,7 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetFloat("FloorTempRange", floorTempRange);
         computeShader.SetFloat("FloorHumBase", floorHumidBase);
         computeShader.SetFloat("FloorHumRange", floorHumidRange);
-        computeShader.SetFloat("InversionHeight", inversionHeight);
-        computeShader.SetFloat("InversionStrength", inversionStrength);
+        computeShader.SetVector("BoundaryVelocity", boundaryVelocity);
     }
 
     void DoStep()
@@ -140,28 +139,8 @@ public class CloudSimulator : MonoBehaviour
 
         if (temperatureMap != null) computeShader.SetTexture(_applyBoundaryConditions, "TemperatureMap", temperatureMap);
         if (humidityMap != null) computeShader.SetTexture(_applyBoundaryConditions, "HumidityMap", humidityMap);
-
+        if (obstacleMap != null) computeShader.SetTexture(_applyBoundaryConditions, "ObstacleMap", obstacleMap);
         Dispatch(_applyBoundaryConditions);
-
-        LogValue(_Theta, "[0] Theta");
-
-        // if (enableDebug)
-        // {
-        //     computeShader.SetVector("DebugPoint", new UnityEngine.Vector4(debugPoint.x, debugPoint.y, debugPoint.z, 0));
-
-        //     computeShader.SetTexture(_debugValues, "R_U", _U);
-        //     computeShader.SetTexture(_debugValues, "R_Theta", _Theta);
-        //     computeShader.SetTexture(_debugValues, "R_p", _p);
-        //     computeShader.SetTexture(_debugValues, "R_Qv", _Qv);
-        //     computeShader.SetTexture(_debugValues, "R_Qc", _Qc);
-        //     computeShader.SetBuffer(_debugValues, "DebugOutput", _debugBuffer);
-
-        //     computeShader.Dispatch(_debugValues, 1, 1, 1);
-
-        //     _debugBuffer.GetData(_debugDataArray);
-        //     DebugData d = _debugDataArray[0];
-        //     Debug.Log($"[CloudSim Debug] Pos: {debugPoint} | Vel: {d.velocity} | T: {d.temperature:F2} | P: {d.pressure:F2} | Qv: {d.qv:F4} | Qc: {d.qc:F4} | B: {d.buoyancy:F4} | RefT: {d.refTemp:F2} | ThetaV: {d.thetaV:F2}");
-        // }
 
         // 1. Advect Temperature
         // R_Theta, R_U -> RW_ThetaAdvected
@@ -170,8 +149,6 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _ThetaAdvected);
         Dispatch(_advectCenter);
 
-        LogValue(_ThetaAdvected, "[1] ThetaAdvected");
-
         // 2. Advect Mixing Ratios
         // R_Qv, R_Qc, R_U -> RW_QvAdvected, RW_QcAdvected
         computeShader.SetTexture(_advectCenter, "R_Quantity", _Qv);
@@ -179,14 +156,10 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _QvAdvected);
         Dispatch(_advectCenter);
 
-        LogValue(_QvAdvected, "[2] QvAdvected");
-
         computeShader.SetTexture(_advectCenter, "R_Quantity", _Qc);
         computeShader.SetTexture(_advectCenter, "R_U", _U);
         computeShader.SetTexture(_advectCenter, "RW_QuantityAdvected", _QcAdvected);
         Dispatch(_advectCenter);
-
-        LogValue(_QcAdvected, "[3] QcAdvected");
 
         // 3. Advect Velocity
         // R_U -> RW_UAdvected
@@ -194,15 +167,11 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_advectVelocity, "RW_UAdvected", _UAdvected);
         Dispatch(_advectVelocity);
 
-        LogValue(_UAdvected, "[4] UAdvected");
-
         // 4. Compute Vorticity
         // R_U -> RW_Vorticity
         computeShader.SetTexture(_computeVorticity, "R_U", _U);
         computeShader.SetTexture(_computeVorticity, "RW_Vorticity", _Vorticity);
         Dispatch(_computeVorticity);
-
-        LogValue(_Vorticity, "[5] Vorticity");
 
         // 5. Compute Buoyancy
         // R_Theta, R_Qv, R_Qc -> RW_Buoyancy
@@ -212,6 +181,8 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_computeBuoyancy, "RW_Buoyancy", _Buoyancy);
         Dispatch(_computeBuoyancy);
 
+        LogValue(_Buoyancy, "Buoyancy");
+
         // 6. Accelerate
         // RW_UAdvected, RW_Vorticity, RW_Buoyancy -> RW_U (Intermediate Velocity)
         computeShader.SetTexture(_accelerate, "R_UAdvected", _UAdvected);
@@ -219,8 +190,6 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_accelerate, "R_Buoyancy", _Buoyancy);
         computeShader.SetTexture(_accelerate, "RW_U", _AcceleratedU);
         Dispatch(_accelerate);
-
-        LogValue(_AcceleratedU, "[6] AcceleratedU");
 
         // 7. Update Parameters
         // RW_ThetaAdvected, R_p, R_Theta, RW_QvAdvected, RW_QcAdvected -> RW_Theta, RW_Qv, RW_Qc (Final for this step)
@@ -232,21 +201,16 @@ public class CloudSimulator : MonoBehaviour
         computeShader.SetTexture(_updateParameters, "RW_Theta", _New_Theta);
         computeShader.SetTexture(_updateParameters, "RW_Qv", _New_Qv);
         computeShader.SetTexture(_updateParameters, "RW_Qc", _New_Qc);
+        if (obstacleMap != null) computeShader.SetTexture(_updateParameters, "ObstacleMap", obstacleMap);
         Dispatch(_updateParameters);
         Swap(ref _Theta, ref _New_Theta);
         Swap(ref _Qv, ref _New_Qv);
         Swap(ref _Qc, ref _New_Qc);
 
-        LogValue(_Theta, "[7] Theta");
-        LogValue(_Qv, "[7] Qv");
-        LogValue(_Qc, "[7] Qc");
-
         // 7.5 Compute Divergence
         computeShader.SetTexture(_computeDivergence, "R_U", _AcceleratedU);
         computeShader.SetTexture(_computeDivergence, "RW_Divergence", _Divergence);
         Dispatch(_computeDivergence);
-
-        LogValue(_Divergence, "[7.5] Divergence");
 
         // 7.6 Solve Pressure (Jacobi Iteration)
         // R_p, R_Divergence -> RW_p
@@ -259,16 +223,12 @@ public class CloudSimulator : MonoBehaviour
             Swap(ref _p, ref _pWrite);
         }
 
-        LogValue(_p, "[7.6] p");
-
         // 8. Add Pressure To Velocity
         // R_p (Final), RW_U (Unprojected) -> R_U (Final Projected Velocity for next frame)
         computeShader.SetTexture(_addPressureToVelocity, "R_p", _p);
         computeShader.SetTexture(_addPressureToVelocity, "R_U", _AcceleratedU);
         computeShader.SetTexture(_addPressureToVelocity, "RW_U", _U);
         Dispatch(_addPressureToVelocity);
-
-        LogValue(_U, "[8] U");
     }
 
     void Swap(ref RenderTexture a, ref RenderTexture b)
@@ -322,8 +282,6 @@ public class CloudSimulator : MonoBehaviour
         _AcceleratedU = CreateBuffer(RenderTextureFormat.ARGBFloat);
 
         _singleFloatBuffer = new ComputeBuffer(1, 4); // 4 bytes for one float
-        _debugBuffer = new ComputeBuffer(1, 40); // 40 bytes stride
-        _debugDataArray = new DebugData[1];
     }
 
     RenderTexture CreateBuffer(RenderTextureFormat format)
@@ -351,7 +309,6 @@ public class CloudSimulator : MonoBehaviour
         _computeDivergence = computeShader.FindKernel("ComputeDivergence");
         _solvePressure = computeShader.FindKernel("SolvePressure");
         _addPressureToVelocity = computeShader.FindKernel("AddPressureToVelocity");
-        _debugValues = computeShader.FindKernel("DebugValues");
         _debugValue = computeShader.FindKernel("DebugValue");
     }
 
@@ -367,23 +324,29 @@ public class CloudSimulator : MonoBehaviour
         Vector3 containerSize = transform.lossyScale;
         Vector3 containerMin = transform.position - containerSize * 0.5f;
         Vector3 voxelSize = new Vector3(containerSize.x / _Resolution.x, containerSize.y / _Resolution.y, containerSize.z / _Resolution.z);
-        // Radius: slightly larger than half-voxel to ensure coverage, but not too large to bleed
         float checkRadius = Mathf.Min(voxelSize.x, Mathf.Min(voxelSize.y, voxelSize.z)) * 0.55f;
+
         for (int z = 0; z < _Resolution.z; z++)
         {
-            for (int y = 0; y < _Resolution.y; y++)
+            for (int x = 0; x < _Resolution.x; x++)
             {
-                for (int x = 0; x < _Resolution.x; x++)
+                bool hitSurface = false;
+                // Iterate Top to Bottom to "Fill" the terrain underneath the shell
+                for (int y = _Resolution.y - 1; y >= 0; y--)
                 {
                     // Center of voxel
                     Vector3 localPos = new Vector3((x + 0.5f) * voxelSize.x, (y + 0.5f) * voxelSize.y, (z + 0.5f) * voxelSize.z);
                     Vector3 worldPos = containerMin + localPos;
 
-                    bool hit = Physics.CheckSphere(worldPos, checkRadius, obstacleLayer);
+                    if (!hitSurface)
+                    {
+                        hitSurface = Physics.CheckSphere(worldPos, checkRadius, obstacleLayer);
+                    }
 
                     int idx = x + y * _Resolution.x + z * _Resolution.x * _Resolution.y;
                     // White = Obstacle, Black = Empty
-                    colors[idx] = hit ? new Color(1, 0, 0, 0) : new Color(0, 0, 0, 0);
+                    // If we have hit the surface, everything below is also obstacle
+                    colors[idx] = hitSurface ? new Color(1, 0, 0, 0) : new Color(0, 0, 0, 0);
                 }
             }
         }

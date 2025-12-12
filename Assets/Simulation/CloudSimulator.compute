@@ -4,6 +4,7 @@ float4 Resolution;
 float Dt;
 float Dx;
 float RefTemp; // Between 15 and 30 C, in Kelvin
+float Stratification;
 float VorticityStrength;
 float BuoyancyScale;
 float DomainHeight;
@@ -11,8 +12,7 @@ float FloorTempBase;
 float FloorTempRange;
 float FloorHumBase;
 float FloorHumRange;
-float InversionHeight;
-float InversionStrength;
+float2 BoundaryVelocity;
 
 // Constants
 #define CP 1005.0
@@ -37,18 +37,6 @@ Texture3D<float4> R_U;    // Velocity
 Texture3D<float> R_p;     // Pressure
 
 Texture3D<float> ObstacleMap;
-
-struct DebugData
-{
-    float3 velocity;
-    float temperature;
-    float pressure;
-    float qv;
-    float qc;
-    float buoyancy;
-    float refTemp;
-    float thetaV;
-};
 
 // Kernels and Intermediary Values
 
@@ -95,10 +83,8 @@ RWTexture3D<float> RW_p;
 
 #pragma kernel AddPressureToVelocity
 
-#pragma kernel DebugValues
 #pragma kernel DebugValue
 Texture3D<float> R_Value;
-RWStructuredBuffer<DebugData> DebugOutput;
 RWBuffer<float> DebugBuffer;
 int3 DebugPoint;
 
@@ -108,23 +94,6 @@ SamplerState _LinearClamp;
 /// Kernels                                 ///
 ///////////////////////////////////////////////
 
-
-// Simplex Noise (2D)
-
-
-
-
-// Helper to get environmental potential temperature at height y (meters)
-float GetEnvironmentalTheta(float height)
-{
-    float deltaTheta = 0;
-    if (height > InversionHeight)
-    {
-        deltaTheta = (height - InversionHeight) * InversionStrength;
-    }
-    return RefTemp + deltaTheta;
-}
-
 // Utility Kernels
 
 [numthreads(8,8,8)]
@@ -133,11 +102,11 @@ void InitializeSimulation(uint3 id : SV_DispatchThreadID)
     if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
 
     RW_U[id] = float4(0, 0, 0, 0); 
-    RW_Qv[id] = 0.01; 
+    RW_Qv[id] = 0.002; 
     RW_Qc[id] = 0.0;
     
     float z_m = (float(id.y) / Resolution.y) * DomainHeight;
-    RW_Theta[id] = GetEnvironmentalTheta(z_m);
+    RW_Theta[id] = RefTemp + Stratification * z_m;
 }
 
 
@@ -160,17 +129,15 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     // Other boundaries (sides and top): free slip (normal component zero)
     else
     {
-        if (id.x == 0 || id.x == Resolution.x - 1)
+        if (id.x == 0 || id.x == Resolution.x - 1 || id.z == 0 || id.z == Resolution.z - 1)
         {
-            vel.x = 0;
+            vel.x = BoundaryVelocity.x;
+            vel.z = BoundaryVelocity.y;
         }
+        
         if (id.y == Resolution.y - 1)
         {
             vel.y = 0;
-        }
-        if (id.z == 0 || id.z == Resolution.z - 1)
-        {
-            vel.z = 0;
         }
     }
     
@@ -187,6 +154,7 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     RW_Qc[id] = qc;
 
     float qv = RW_Qv[id];
+
     // Top boundary: zero
     if (id.y == Resolution.y - 1)
     {
@@ -217,17 +185,79 @@ void ApplyBoundaryConditions(uint3 id : SV_DispatchThreadID)
     
     // POTENTIAL TEMPERATURE
     float theta = RW_Theta[id];
+    bool isSurfaceLayer = false;
+    float targetTheta = 0;
+    float targetQv = 0;
+    float contactCount = 0;
+
+    // Check if we are in the "Surface Layer" (Air cell touching ANY Obstacle)
+    if (obstacleVal < 0.5)
+    {
+        int3 offsets[6];
+        offsets[0] = int3(0, -1, 0); // Down
+        offsets[1] = int3(0, 1, 0);  // Up
+        offsets[2] = int3(-1, 0, 0); // Left
+        offsets[3] = int3(1, 0, 0);  // Right
+        offsets[4] = int3(0, 0, -1); // Back
+        offsets[5] = int3(0, 0, 1);  // Forward
+
+        for (int i = 0; i < 6; i++)
+        {
+            int3 nIdx = int3(id) + offsets[i];
+            float nObstacle = 0.0;
+
+            // Check Bounds
+            if (nIdx.x >= 0 && nIdx.x < Resolution.x &&
+                nIdx.y >= 0 && nIdx.y < Resolution.y &&
+                nIdx.z >= 0 && nIdx.z < Resolution.z)
+            {
+                nObstacle = ObstacleMap.Load(int4(nIdx, 0));
+            }
+            
+            if (nObstacle > 0.5)
+            {
+                // Accumulate values based on the neighbor's position (projected)
+                // We use the neighbor's coordinate to sample the 2D maps, 
+                // ensuring that if we touch a "mountain peak" neighbor, we get that peak's data.
+                float3 nPos = (float3(nIdx) + 0.5) / Resolution.xyz;
+                
+                targetTheta += FloorTempBase + TemperatureMap.SampleLevel(_LinearClamp, nPos.xz, 0) * FloorTempRange;
+                targetQv += FloorHumBase + HumidityMap.SampleLevel(_LinearClamp, nPos.xz, 0) * FloorHumRange;
+                contactCount += 1.0;
+            }
+        }
+
+        if (contactCount > 0)
+        {
+            isSurfaceLayer = true;
+            targetTheta /= contactCount;
+            targetQv /= contactCount;
+        }
+    }
+
     if (id.y == Resolution.y - 1 ||
         id.x == 0 || id.x == Resolution.x - 1 ||
         id.z == 0 || id.z == Resolution.z - 1)
     {   
-        theta = RefTemp;
+        float z_m = (float(id.y) / Resolution.y) * DomainHeight;
+        theta = RefTemp + Stratification * z_m;
+    }
+    else if (isSurfaceLayer)
+    {
+        theta = targetTheta;
     }
     else if (obstacleVal > 0.5)
     {
-        theta = FloorTempBase + TemperatureMap.SampleLevel(_LinearClamp, pos.xz, 0) * FloorTempRange;
+         theta = FloorTempBase + TemperatureMap.SampleLevel(_LinearClamp, pos.xz, 0) * FloorTempRange;
     }
+
     RW_Theta[id] = theta;
+
+    // Apply Mixing Ratio injection for Surface Layer as well
+    if (isSurfaceLayer)
+    {
+        RW_Qv[id] = targetQv;
+    }
 }
 
 // Advection Kernels
@@ -293,9 +323,16 @@ void ComputeVorticity(uint3 id : SV_DispatchThreadID)
         (vU.z - vD.z) - (vF.y - vB.y), // omega_x
         (vF.x - vB.x) - (vR.z - vL.z), // omega_y
         (vR.y - vL.y) - (vU.x - vD.x)  // omega_z
-    ) * 0.5;
-
-    RW_Vorticity[id] = float4(curl * VorticityStrength * Dt, 0);
+    ) * 0.5; // (1 / 2dx) is implicitly handled if we consider unit grid for curl, but physically it's / dx. 
+    // Usually for VC we just need the direction and relative magnitude. 
+    // Let's store actual curl: (v1-v0)/2dx.
+    // However, existing code was just * 0.5. Let's stick to consistent units. 
+    // If v is m/s, dx is m. Curl is 1/s.
+    
+    // The previous code had `* VorticityStrength * Dt`.
+    // We will REMOVE Strength and Dt here. We want the actual Vorticity field.
+    
+    RW_Vorticity[id] = float4(curl / Dx, 0); 
 }
 
 [numthreads(8,8,8)]
@@ -304,11 +341,11 @@ void ComputeBuoyancy(uint3 id : SV_DispatchThreadID)
     if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
 
     float z_m = (float(id.y) / Resolution.y) * DomainHeight;
-    float theta_env = GetEnvironmentalTheta(z_m);
+    float theta_env = RefTemp + Stratification * z_m;
 
     float theta_v = R_Theta[id] * (1.0 + 0.61 * R_Qv[id]);
     float q_H = R_Qc[id];
-    float B = GRAVITY * ((theta_v / theta_env) - 1.0 - q_H * BuoyancyScale);
+    float B = GRAVITY * ((theta_v / theta_env) - q_H * BuoyancyScale);
 
     RW_Buoyancy[id] = B;
 }  
@@ -319,10 +356,49 @@ void Accelerate(uint3 id : SV_DispatchThreadID)
     if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
 
     float3 velocity = R_UAdvected[id].xyz;
-    float3 vorticity = R_Vorticity[id].xyz;
+    // R_Vorticity now contains the actual Curl (1/s)
+    float3 omega = R_Vorticity[id].xyz;
     float buoyancy = R_Buoyancy[id];
 
-    RW_U[id] = float4(velocity + (float3(0, buoyancy, 0) + vorticity) * Dt, 0);
+    // --- Vorticity Confinement ---
+    // Calculate gradient of vorticity magnitude (eta)
+    // eta = grad(|omega|)
+    
+    int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);
+    int3 right  = int3(min(Resolution.x-1, (int)id.x + 1), id.y, id.z); 
+    int3 down   = int3(id.x, max(0, (int)id.y - 1), id.z);
+    int3 up     = int3(id.x, min(Resolution.y-1, (int)id.y + 1), id.z);
+    int3 back   = int3(id.x, id.y, max(0, (int)id.z - 1));
+    int3 front  = int3(id.x, id.y, min(Resolution.z -1, (int)id.z + 1));
+
+    float magC = length(omega);
+    float magL = length(R_Vorticity[left].xyz);
+    float magR = length(R_Vorticity[right].xyz);
+    float magD = length(R_Vorticity[down].xyz);
+    float magU = length(R_Vorticity[up].xyz);
+    float magB = length(R_Vorticity[back].xyz);
+    float magF = length(R_Vorticity[front].xyz);
+
+    float3 eta = float3(
+        (magR - magL),
+        (magU - magD),
+        (magF - magB)
+    ) * 0.5; // / Dx omitted as it cancels out in normalization conceptually or absorbs into epsilon
+
+    float3 N = float3(0,0,0);
+    if (length(eta) > 0.000001)
+    {
+        N = normalize(eta);
+    }
+    
+    // Force direction: N x omega
+    // This pushes the flow to restore the vortex structure
+    float3 F_vc = cross(N, omega);
+    
+    // Apply Forces
+    float3 force = float3(0, buoyancy, 0) + F_vc * VorticityStrength;
+
+    RW_U[id] = float4(velocity + force * Dt, 0);
 }
 
 
@@ -361,90 +437,20 @@ void UpdateParameters(uint3 id : SV_DispatchThreadID)
     float deltaC = -deltaQv;
     float theta = R_ThetaAdvected[id] + ((LATENT_HEAT * deltaC) / (CP * exner));
     
+    // Masking: Ensure no clouds or humidity exist inside obstacles
+    // This fixes "slipping" artifacts where high Dt advection carries density into the mountain.
+    float obstacleVal = ObstacleMap.Load(int4(id, 0));
+    if (obstacleVal > 0.5)
+    {
+        qv = 0;
+        qc = 0;
+        theta = RefTemp + Stratification * z_m;
+    }
+
+    RW_Qv[id] = qv;
+    RW_Qc[id] = qc;
     RW_Theta[id] = theta;
 }
-
-// [numthreads(8,8,8)]
-// void UpdateParameters(uint3 id : SV_DispatchThreadID)
-// {
-//     if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
-
-//     float z_m = float(id.y) * DomainHeight;
-
-//     float theta = R_ThetaAdvected[id];
-//     float qv    = R_QvAdvected[id];
-//     float qc    = R_QcAdvected[id];
-
-//     // calculate pressure at height
-//     float p = p_0 * (1 - pow( abs(z_m * gamma/(ReferencePotentialTemperature + 273.15)) , (g/(R_d*gamma) ) ) ); 
-     
-//     // Calculate Pi = (P / P_ref)^(Rd/Cp)
-//     // Rd/Cp approx 0.286
-//     float Pi = pow(abs(p / p_0), 0.286); 
-    
-//     // Temperature from potential temperature (T = theta * Pi)
-//     float temp = theta * Pi; 
-//     float temp_celsius = temp - 273.15; // Convert K to C
-
-//     // Calculate Saturation Mixing Ratio (q_s) ---
-//     // Saturation Vapor Pressure (Pa): 611.2 * exp((17.67 * T_c) / (T_c + 243.5))
-//     //float e_s = 611.2 * exp((17.67 * temp_celsius) / (temp_celsius + 243.5)); 
-//     // Saturation Mixing Ratio: q_s = (0.622 * e_s) / (P - e_s)
-//     //float q_s = (0.622 * e_s) / (p - e_s); 
-//     // ai proposed the above formula, looks slightly better but sticking to the one in the paper for now:
-//     float q_s = 380/p * exp(17.27 * (temp_celsius) / (temp_celsius + 237.3)); 
-
-//     //
-//     // CRITICAL: Ensure Qv and Qc are never negative after advection/forcing
-//     qv = max(0.0, qv);
-//     qc = max(0.0, qc);
-
-//     float deltaC = 0.0;
-    
-//     // RELAXATION FACTOR to prevent flickering/oscillation
-//     // Instead of forcing instant equilibrium (qv = qs), we move 50% of the way there per step.
-//     float relaxation = 0.5; 
-
-//     if (qv > q_s)
-//     {
-//         // Condensation
-//         float condensation = (qv - q_s) * relaxation;
-//         qv -= condensation;
-//         qc += condensation;
-//         deltaC = condensation;
-//     }
-//     else if (qc > 0.0 && qv < q_s )
-//     {
-//         // Evaporation
-//         float available_evap = q_s - qv;
-//         float evap = min(qc, available_evap * relaxation); 
-//         qv += evap;
-//         qc -= evap;
-//         deltaC = -evap;
-//     }
-
-//     // --- 4. Latent Heat Release/Consumption ---
-//     float Pi_current = pow(abs(p / p_0), 0.286);
-    
-//     // New Safety Clamp: Prevent Delta Theta from being too large in one step.
-//     // 100K is a huge change, but safer than 1800K. Adjust this if simulation still explodes.
-//     float max_delta_theta = 100.0 * Dt; 
-    
-//     // updating theta
-//     float dTheta = (L / (c_p * Pi_current)) * deltaC;
-    
-//     // Clamp dTheta to prevent explosion
-//     dTheta = clamp(dTheta, -max_delta_theta, max_delta_theta); 
-    
-//     theta += dTheta;
-
-//     // Final physical clamps (Theta should not drop below absolute zero, for example)
-//     theta = max(100.0, theta); // Theta must be positive (e.g., above 100K)
-
-//     RW_Theta[id] = theta;
-//     RW_Qv[id] = qv;
-//     RW_Qc[id] = qc;
-// }
 
 [numthreads(8,8,8)]
 void ComputeDivergence(uint3 id : SV_DispatchThreadID)
@@ -477,6 +483,7 @@ void SolvePressure(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    float pC = R_p[id];
     float pL = R_p[id - uint3(1, 0, 0)];
     float pR = R_p[id + uint3(1, 0, 0)];
     float pD = R_p[id - uint3(0, 1, 0)];
@@ -514,37 +521,6 @@ void AddPressureToVelocity(uint3 id : SV_DispatchThreadID)
     vel.z -= gradZ * Dt;
     
     RW_U[id] = float4(vel, 0);
-}
-
-[numthreads(1,1,1)]
-void DebugValues(uint3 id : SV_DispatchThreadID)
-{
-    // Directly sample the textures at the DebugPoint
-    int3 p = DebugPoint;
-    
-    // Ensure we are within bounds
-    if (p.x >= Resolution.x || p.y >= Resolution.y || p.z >= Resolution.z || p.x < 0 || p.y < 0 || p.z < 0) return;
-
-    DebugData data;
-    data.velocity = R_U[p].xyz;
-    data.temperature = R_Theta[p];
-    data.pressure = R_p[p];
-    data.qv = R_Qv[p];
-    data.qc = R_Qc[p];
-    
-    // Recompute buoyancy for debug purposes as it's a temporary value
-    // Same formula as ComputeBuoyancy
-    float z_m = (float(p.y) / Resolution.y) * DomainHeight;
-    float theta_env = GetEnvironmentalTheta(z_m);
-
-    float theta_v = R_Theta[p] * (1.0 + 0.61 * R_Qv[p]);
-    float q_H = R_Qc[p];
-    float B = GRAVITY * ((theta_v / theta_env) - 1.0 - q_H * BuoyancyScale);
-    data.buoyancy = B;
-    data.refTemp = RefTemp;
-    data.thetaV = theta_v;
-
-    DebugOutput[0] = data;
 }
 
 [numthreads(1,1,1)]

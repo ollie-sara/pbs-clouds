@@ -303,11 +303,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CloudSimulator
   computeShader: {fileID: 7200000, guid: 0e5d02a3d756cd6418aa1b1c338e0e2d, type: 3}
   resolutionY: 300
-  dt: 0.08
+  dt: 0.1
   pressureIterations: 80
   referencePotentialTemperature: 20
   stratification: 0.05
-  vorticityStrength: 3.5
+  vorticityStrength: 1
   buoyancyScale: 1
   temperatureMap: {fileID: 2800000, guid: f1d9cad0082e6cd4d80dede1607b7d23, type: 3}
   floorTempBase: 273.15
@@ -347,7 +347,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1792225556}
-  m_Enabled: 0
+  m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 8c7e852a92ab4934ca3f474784ef8b6b, type: 3}
   m_Name: 

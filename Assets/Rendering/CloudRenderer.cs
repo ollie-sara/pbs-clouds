@@ -1,3 +1,6 @@
+// The files CloudRenderer.cs and Clouds.shader were made by Sebastian Lague (https://github.com/SebLague/Clouds/tree/master)
+// We have modified them to work with our CloudSimulator. All credit for the rendering goes to him.
+
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -10,7 +13,6 @@ public class CloudRenderer : MonoBehaviour
     public Shader shader;
     public Transform container;
     public Vector3 cloudTestParams;
-    public bool debugSphere = false; // Debug Toggle
 
     // Simulation Reference
     [Header(headerDecoration + "Simulation" + headerDecoration)]
@@ -45,7 +47,6 @@ public class CloudRenderer : MonoBehaviour
 
     void Awake()
     {
-        // No weathermap generated here
     }
 
     [ImageEffectOpaque]
@@ -66,9 +67,6 @@ public class CloudRenderer : MonoBehaviour
         material.SetTexture("NoiseTex", cloudSimulator.QcTexture);
         material.SetTexture("BlueNoise", blueNoise);
 
-        // Weathermap - Removed or faked
-        // material.SetTexture ("WeatherMap", ...);
-
         Vector3 size = container.localScale;
         int width = Mathf.CeilToInt(size.x);
         int height = Mathf.CeilToInt(size.y);
@@ -79,8 +77,6 @@ public class CloudRenderer : MonoBehaviour
         material.SetFloat("lightAbsorptionThroughCloud", lightAbsorptionThroughCloud);
         material.SetFloat("lightAbsorptionTowardSun", lightAbsorptionTowardSun);
         material.SetFloat("darknessThreshold", darknessThreshold);
-        // Use params.x for debug switch
-        material.SetVector("params", new Vector4(debugSphere ? 1f : 0f, cloudTestParams.y, cloudTestParams.z, 0));
         material.SetFloat("rayOffsetStrength", rayOffsetStrength);
 
         material.SetVector("phaseParams", new Vector4(forwardScattering, backScattering, baseBrightness, phaseFactor));

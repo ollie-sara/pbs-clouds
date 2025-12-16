@@ -323,14 +323,7 @@ void ComputeVorticity(uint3 id : SV_DispatchThreadID)
         (vU.z - vD.z) - (vF.y - vB.y), // omega_x
         (vF.x - vB.x) - (vR.z - vL.z), // omega_y
         (vR.y - vL.y) - (vU.x - vD.x)  // omega_z
-    ) * 0.5; // (1 / 2dx) is implicitly handled if we consider unit grid for curl, but physically it's / dx. 
-    // Usually for VC we just need the direction and relative magnitude. 
-    // Let's store actual curl: (v1-v0)/2dx.
-    // However, existing code was just * 0.5. Let's stick to consistent units. 
-    // If v is m/s, dx is m. Curl is 1/s.
-    
-    // The previous code had `* VorticityStrength * Dt`.
-    // We will REMOVE Strength and Dt here. We want the actual Vorticity field.
+    ) * 0.5;
     
     RW_Vorticity[id] = float4(curl / Dx, 0); 
 }
@@ -356,12 +349,10 @@ void Accelerate(uint3 id : SV_DispatchThreadID)
     if (id.x >= Resolution.x || id.y >= Resolution.y || id.z >= Resolution.z) return;
 
     float3 velocity = R_UAdvected[id].xyz;
-    // R_Vorticity now contains the actual Curl (1/s)
     float3 omega = R_Vorticity[id].xyz;
     float buoyancy = R_Buoyancy[id];
 
     // --- Vorticity Confinement ---
-    // Calculate gradient of vorticity magnitude (eta)
     // eta = grad(|omega|)
     
     int3 left   = int3(max(0, (int)id.x - 1), id.y, id.z);

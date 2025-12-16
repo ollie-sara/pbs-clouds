@@ -1,3 +1,5 @@
+// The files CloudRenderer.cs and Clouds.shader were made by Sebastian Lague (https://github.com/SebLague/Clouds/tree/master)
+// We have modified them to work with our CloudSimulator. All credit for the rendering goes to him.
 
 Shader "Hidden/Clouds"
 {
@@ -20,7 +22,6 @@ Shader "Hidden/Clouds"
             #pragma fragment frag
 
             #include "UnityCG.cginc"
-            #include "Assets/Rendering/CloudDebug.cginc"
 
             // vertex input: position, UV
             struct appdata {
@@ -75,13 +76,6 @@ Shader "Hidden/Clouds"
             float darknessThreshold;
             float4 _LightColor0;
 
-            // Debug settings:
-            int debugViewMode; // 0 = off; 1 = shape tex; 
-            int debugGreyscale;
-            int debugShowAllChannels;
-            float debugNoiseSliceDepth;
-            float4 debugChannelWeight;
-            float debugTileAmount;
             float viewerSize;
             
             float remap(float v, float minOld, float maxOld, float minNew, float maxNew) {
@@ -144,16 +138,6 @@ Shader "Hidden/Clouds"
             }
 
             float sampleDensity(float3 rayPos) {
-                // --- DEBUG SPHERE ---
-                if (params.x > 0.5) {
-                    float3 center = (boundsMin + boundsMax) * 0.5;
-                    float radius = (boundsMax.x - boundsMin.x) * 0.25;
-                    float dist = distance(rayPos, center);
-                    if (dist < radius) return 1.0;
-                    return 0.0;
-                }
-                // --------------------
-
                 // Calculate texture sample positions
                 float3 size = boundsMax - boundsMin;
                 // Calculate UVW based on container bounds (0 to 1)
@@ -197,47 +181,9 @@ Shader "Hidden/Clouds"
                 float transmittance = exp(-totalDensity * lightAbsorptionTowardSun);
                 return darknessThreshold + transmittance * (1-darknessThreshold);
             }
-
-            float4 debugDrawNoise(float2 uv) {
-
-                float4 channels = 0;
-                float3 samplePos = float3(uv.x,uv.y, debugNoiseSliceDepth);
-
-                if (debugViewMode == 1) {
-                    channels = NoiseTex.SampleLevel(samplerNoiseTex, samplePos, 0);
-                }
-
-                if (debugShowAllChannels) {
-                    return channels;
-                }
-                else {
-                    float4 maskedChannels = (channels*debugChannelWeight);
-                    if (debugGreyscale || debugChannelWeight.w == 1) {
-                        return dot(maskedChannels,1);
-                    }
-                    else {
-                        return maskedChannels;
-                    }
-                }
-            }
-
           
             float4 frag (v2f i) : SV_Target
             {
-                #if DEBUG_MODE == 1
-                if (debugViewMode != 0) {
-                    float width = _ScreenParams.x;
-                    float height =_ScreenParams.y;
-                    float minDim = min(width, height);
-                    float x = i.uv.x * width;
-                    float y = (1-i.uv.y) * height;
-
-                    if (x < minDim*viewerSize && y < minDim*viewerSize) {
-                        return debugDrawNoise(float2(x/(minDim*viewerSize)*debugTileAmount, y/(minDim*viewerSize)*debugTileAmount));
-                    }
-                }
-                #endif
-                
                 // Create ray
                 float3 rayPos = _WorldSpaceCameraPos;
                 float viewLength = length(i.viewVector);
